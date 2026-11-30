@@ -51,7 +51,7 @@ type Datastore interface {
 	InvalidateCache()
 }
 
-func NewHandler(authenticator Authenticator, adminToken string, store Datastore, settingsFile string, version string) http.Handler {
+func NewHandler(authenticator Authenticator, adminToken string, store Datastore, settingsFile string, webURL string, version string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/time", func(w http.ResponseWriter, r *http.Request) {
 		if !requireGET(w, r) {
@@ -661,6 +661,7 @@ func handlePostSettings(w http.ResponseWriter, r *http.Request, settingsFile str
 		UpstreamID   *string `json:"upstream_id"`
 		LogRequests  *bool   `json:"log_requests"`
 		LogResponse  *bool   `json:"log_response"`
+		Web          *string `json:"web"`
 	}
 	if err := decoder.Decode(&updates); err != nil {
 		http.Error(w, "invalid JSON request", http.StatusBadRequest)
@@ -719,6 +720,12 @@ func handlePostSettings(w http.ResponseWriter, r *http.Request, settingsFile str
 		if settings["log_response"] != *updates.LogResponse {
 			settings["log_response"] = *updates.LogResponse
 			store.SetLogResponse(*updates.LogResponse)
+			changed = true
+		}
+	}
+	if updates.Web != nil {
+		if settings["web"] != *updates.Web {
+			settings["web"] = *updates.Web
 			changed = true
 		}
 	}

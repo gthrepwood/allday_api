@@ -47,7 +47,7 @@ func newBenchHandler(b *testing.B) (http.Handler, string) {
 	if err := os.WriteFile(settingsFile, []byte(`{"port":8080,"admin_url":"http://127.0.0.1:9180/apisix/admin","upstream_addr":"","upstream_id":"go-time-upstream","log_requests":false}`), 0600); err != nil {
 		b.Fatal(err)
 	}
-	handler := NewHandler(authenticator, "local-admin-token", store, settingsFile, "bench-version")
+	handler := NewHandler(authenticator, "local-admin-token", store, settingsFile, "", "bench-version")
 
 	loginReq := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"loginname":"alice","password":"secret"}`))
 	loginResp := httptest.NewRecorder()

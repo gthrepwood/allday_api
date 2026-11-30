@@ -24,6 +24,7 @@ type config struct {
 	logRequests  bool
 	logResponse  bool
 	settingsFile string
+	webURL       string
 	routes       []apisix.Route
 }
 
@@ -58,6 +59,7 @@ func loadConfig() (config, error) {
 		logRequests:  envOrDefaultBool("APISIX_DATASTORE_LOG_REQUESTS", settings.LogRequests),
 		logResponse:  envOrDefaultBool("APISIX_DATASTORE_LOG_RESPONSE", settings.LogResponse),
 		settingsFile: settingsFile,
+		webURL:       envOrDefault("APISIX_WEB_URL", settings.Web),
 		routes: []apisix.Route{
 			{ID: envOrDefault("APISIX_ROUTE_ID", "time"), Name: "go-time", URI: "/time"},
 			{ID: envOrDefault("APISIX_DOCS_ROUTE_ID", "go-time-docs"), Name: "go-time-docs", URI: "/docs"},
@@ -87,6 +89,7 @@ type settings struct {
 	UpstreamID   string `json:"upstream_id"`
 	LogRequests  bool   `json:"log_requests"`
 	LogResponse  bool   `json:"log_response"`
+	Web          string `json:"web"`
 }
 
 func loadSettings(path string) (settings, error) {

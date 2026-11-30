@@ -203,7 +203,7 @@ Package: `api_collection/internal/httpapi`
 
 ### Construct
 ```go
-handler := httpapi.NewHandler(authenticator auth.Authenticator, adminToken string, datastore datastore.Datastore, settingsFile string, version string) http.Handler
+handler := httpapi.NewHandler(authenticator auth.Authenticator, adminToken string, datastore datastore.Datastore, settingsFile string, webURL string, version string) http.Handler
 ```
 
 ### Endpoints Summary
@@ -237,7 +237,7 @@ Unsupported methods return `405 Method Not Allowed`.
 ```go
 authenticator, _ := auth.NewService(loginFile, tokenDir)
 datastoreService, _ := datastore.NewService(dataDir)
-handler := httpapi.NewHandler(authenticator, "admin-token", datastoreService, settingsFile)
+handler := httpapi.NewHandler(authenticator, "admin-token", datastoreService, settingsFile, "", "test-version")
 http.ListenAndServe(":8080", handler)
 ```
 
@@ -503,7 +503,7 @@ Response: the raw contents of `common.json` served as `application/json`.
 
 ## 10. Settings Endpoints
 
-`GET /settings` returns the current runtime settings from `./data/settings.json`. `POST /settings` accepts a JSON object with optional fields (`port`, `admin_url`, `upstream_addr`, `upstream_id`, `log_requests`), merges them into the settings file, and applies runtime changes (e.g. `log_requests` is applied immediately via `SetLogRequests`).
+`GET /settings` returns the current runtime settings from `./data/settings.json`. `POST /settings` accepts a JSON object with optional fields (`port`, `admin_url`, `upstream_addr`, `upstream_id`, `log_requests`, `log_response`, `web`), merges them into the settings file, and applies runtime changes (e.g. `log_requests` is applied immediately via `SetLogRequests`).
 
 When `POST /settings` results in an actual change, the previous settings file is saved as `<filename>.<currentdatetime>` (e.g. `data/settings.json.20261127-202456`) before the new file is written. If no field actually changes, the file is left untouched and no backup is made.
 
@@ -537,7 +537,9 @@ Response:
   "admin_url": "http://192.168.100.227:9180/apisix/admin",
   "upstream_addr": "",
   "upstream_id": "go-time-upstream",
-  "log_requests": true
+  "log_requests": true,
+  "log_response": false,
+  "web": "http://localhost:8082/"
 }
 ```
 
@@ -573,13 +575,13 @@ Invalid port returns `400 Bad Request`.
 
 `cmd/api-collection/config.go` loads settings from:
 
-- `./data/settings.json` — port, admin URL, upstream address, upstream ID, log_requests
+- `./data/settings.json` — port, admin URL, upstream address, upstream ID, log_requests, **web**
 - `./data/secrets.json` — admin key, admin token (gitignored)
 - `./data/logins.json` — user accounts (gitignored)
 - `./data/runtime/access_tokens/` — on-disk token records (gitignored)
 - `./data/runtime/datastores/` — per-datastore JSON files (gitignored)
 - `./VERSION` — version string read at startup (returned by `/login` endpoint)
-- Environment variables: `APISIX_ADMIN_URL`, `APISIX_UPSTREAM_ID`, `APISIX_UPSTREAM_ADDR`, `APISIX_ROUTE_ID`, `APISIX_DOCS_ROUTE_ID`, `APISIX_OPENAPI_ROUTE_ID`, `APISIX_LOGIN_ROUTE_ID`, `APISIX_WHOAMI_ROUTE_ID`, `APISIX_NEWUSER_ROUTE_ID`, `APISIX_ADDKEY_ROUTE_ID`, `APISIX_DELETE_ROUTE_ID`, `APISIX_GET_ROUTE_ID`, `APISIX_GETDATASTORE_ROUTE_ID`, `APISIX_SETUP_DATASTORE_ROUTE_ID`, `APISIX_KEYS_IN_DATASTORE_ROUTE_ID`, `APISIX_GET_DATASTORE_WS_ROUTE_ID`, `APISIX_DATASTORE_LOG_REQUESTS`
+- Environment variables: `APISIX_ADMIN_URL`, `APISIX_UPSTREAM_ID`, `APISIX_UPSTREAM_ADDR`, `APISIX_ROUTE_ID`, `APISIX_DOCS_ROUTE_ID`, `APISIX_OPENAPI_ROUTE_ID`, `APISIX_LOGIN_ROUTE_ID`, `APISIX_WHOAMI_ROUTE_ID`, `APISIX_NEWUSER_ROUTE_ID`, `APISIX_ADDKEY_ROUTE_ID`, `APISIX_DELETE_ROUTE_ID`, `APISIX_GET_ROUTE_ID`, `APISIX_GETDATASTORE_ROUTE_ID`, `APISIX_SETUP_DATASTORE_ROUTE_ID`, `APISIX_KEYS_IN_DATASTORE_ROUTE_ID`, `APISIX_GET_DATASTORE_WS_ROUTE_ID`, `APISIX_DATASTORE_LOG_REQUESTS`, **`APISIX_WEB_URL`**
 
 The `log_requests` setting (settings.json key or `APISIX_DATASTORE_LOG_REQUESTS` env var) controls request logging. When enabled, the datastore service logs each `AddKey`, `DeleteKey`, `DeleteID`, `GetKey`, `GetDatastore`, `GetKeys`, and `SetupDatastore` call, and the HTTP handler logs every incoming request with its method, path, and remote address.
 

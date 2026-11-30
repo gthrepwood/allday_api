@@ -887,7 +887,7 @@ func TestRequestLogging(t *testing.T) {
 	if err := os.WriteFile(settingsFile, []byte(`{"log_requests":false}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	handler := NewHandler(authenticator, "local-admin-token", datastoreService, settingsFile, "test-version")
+	handler := NewHandler(authenticator, "local-admin-token", datastoreService, settingsFile, "", "test-version")
 
 	var logBuf bytes.Buffer
 	oldWriter := log.Writer()
@@ -1357,7 +1357,7 @@ func TestLoginUnavailableUntilAccountsAreConfigured(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	handler := NewHandler(authenticator, "local-admin-token", datastoreService, settingsFile, "test-version")
+	handler := NewHandler(authenticator, "local-admin-token", datastoreService, settingsFile, "", "test-version")
 	request := httptest.NewRequest(http.MethodPost, "/login", bytes.NewBufferString(`{"loginname":"alice","password":"secret"}`))
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
@@ -1372,7 +1372,7 @@ func TestAuthenticationStorageErrorsReturnServerError(t *testing.T) {
 	if err := os.WriteFile(settingsFile, []byte(`{}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	handler := NewHandler(failingAuthenticator{err: errors.New("storage unavailable")}, "local-admin-token", nil, settingsFile, "test-version")
+	handler := NewHandler(failingAuthenticator{err: errors.New("storage unavailable")}, "local-admin-token", nil, settingsFile, "", "test-version")
 	oldOutput := log.Writer()
 	log.SetOutput(io.Discard)
 	t.Cleanup(func() { log.SetOutput(oldOutput) })
@@ -1471,5 +1471,5 @@ func newTestHandler(t *testing.T) http.Handler {
 		t.Fatal(err)
 	}
 	newTestHandlerSettingsFile = settingsFile
-	return NewHandler(authenticator, "local-admin-token", datastoreService, settingsFile, "test-version")
+	return NewHandler(authenticator, "local-admin-token", datastoreService, settingsFile, "", "test-version")
 }

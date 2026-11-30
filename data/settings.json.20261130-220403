@@ -1,0 +1,9 @@
+{
+  "admin_url": "http://192.168.100.227:9180/apisix/admin",
+  "log_requests": true,
+  "log_response": false,
+  "port": 8080,
+  "upstream_addr": "",
+  "upstream_id": "go-time-upstream",
+  "web": "http://localhost:8082/"
+}

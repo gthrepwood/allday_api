@@ -10,7 +10,7 @@
 
 The application reads its configuration from `./data/settings.json` and stores
 local accounts and secrets under `./data`. Edit `./data/settings.json` for the
-listen port and APISIX endpoints. Leave `upstream_addr` blank to automatically
+listen port, APISIX endpoints, and the web interface URL. Leave `upstream_addr` blank to automatically
 select the local address used to reach the APISIX Admin API:
 
 ```json
@@ -18,9 +18,20 @@ select the local address used to reach the APISIX Admin API:
   "port": 8080,
   "admin_url": "http://192.168.100.227:9180/apisix/admin",
   "upstream_addr": "",
-  "upstream_id": "go-time-upstream"
+  "upstream_id": "go-time-upstream",
+  "log_requests": true,
+  "log_response": false,
+  "web": "http://localhost:8082/"
 }
 ```
+
+- `port`: HTTP listen port (default 8080)
+- `admin_url`: APISIX Admin API URL
+- `upstream_addr`: Upstream address for APISIX (empty = auto-detect)
+- `upstream_id`: Upstream ID in APISIX (default "go-time-upstream")
+- `log_requests`: Enable request logging (default true)
+- `log_response`: Enable response body logging (default false)
+- `web`: Web interface URL for viewing todo data in a browser (e.g., "http://localhost:8082/")
 
 Set the APISIX key in `./data/secrets.json`:
 
@@ -183,8 +194,8 @@ The container stores its secrets and account data in `/data`; mounting
 directory, using the defaults shown in the Setup section if the file is absent.
 
 These values configure the listen port, APISIX Admin API URL, APISIX upstream
-address, and upstream ID. The `LISTEN_ADDR`, `APISIX_ADMIN_URL`,
-`APISIX_UPSTREAM_ADDR`, and `APISIX_UPSTREAM_ID` environment variables override
+address, upstream ID, and the web interface URL. The `LISTEN_ADDR`, `APISIX_ADMIN_URL`,
+`APISIX_UPSTREAM_ADDR`, `APISIX_UPSTREAM_ID`, and `APISIX_WEB_URL` environment variables override
 their corresponding settings.
 
 To use a different container port, change `port` in `./data/settings.json` and
@@ -306,6 +317,8 @@ datastore. Each record keeps its key, value, and the UTC `added_at` timestamp.
 | `GET` | `/setupdatastore` | Return the configured uniqueness rules for a datastore; requires a bearer token |
 | `GET` | `/getdatastorews` | WebSocket stream of datastore change events (add/delete); authenticate via `Authorization: Bearer` header or `token` query param; requires a bearer token |
 | `GET` | `/refresh` | Force re-read settings from disk and invalidate all caches; no authentication required |
+| `GET` | `/settings` | Get current settings (including web URL); requires a bearer token |
+| `POST` | `/settings` | Update settings (port, admin_url, upstream_addr, upstream_id, log_requests, log_response, web); requires a bearer token |
 | `POST` | `/datastore/access` | Update datastore read/write access lists; requires admin token in JSON body (`token`, `datastore`, `read`, `write`) |
 
 Unsupported methods return `405 Method Not Allowed`.
