@@ -1,0 +1,9 @@
+/data/access_tokens/
+/data/datastores/
+/data/logins.json
+/data/secrets.json
+/data/settings.json
+/data/settings.json.*
+/secrets.txt
+/.git/
+/cmd/api-collection/__debug_bin*

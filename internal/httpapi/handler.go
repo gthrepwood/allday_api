@@ -1,0 +1,970 @@
+package httpapi
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	defaults "api_collection/data/default"
+	"api_collection/internal/auth"
+	"api_collection/internal/datastore"
+
+	"github.com/gorilla/websocket"
+)
+
+type Authenticator interface {
+	Login(loginName, password string) (string, error)
+	WhoAmI(token string) (string, error)
+	AddUser(loginName, password string) error
+}
+
+type Datastore interface {
+	AddKey(datastore, loginName, key, value, id string) (int, error)
+	UpdateKey(datastore, loginName, key, value string) (int, error)
+	DeleteKey(datastore, loginName, key string) (int, error)
+	DeleteID(datastore, loginName, id string) (int, error)
+	GetKey(datastore, loginName, key string) ([]datastore.Record, error)
+	GetDatastore(datastore, loginName string) ([]datastore.Record, error)
+	SetupDatastore(datastore, loginName string, rules datastore.Rules) error
+	GetRules(datastore, loginName string) (datastore.Rules, error)
+	GetKeys(datastore, loginName string) ([]string, error)
+	UpdateAccess(datastore string, read, write []string) error
+	Subscribe() chan datastore.Event
+	Unsubscribe(ch chan datastore.Event)
+	SetLogRequests(enabled bool)
+	IsLogRequests() bool
+	SetLogResponse(enabled bool)
+	IsLogResponse() bool
+	InvalidateCache()
+}
+
+func NewHandler(authenticator Authenticator, adminToken string, store Datastore, settingsFile string, version string) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/time", func(w http.ResponseWriter, r *http.Request) {
+		if !requireGET(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = fmt.Fprintln(w, time.Now().UTC().Format(time.RFC3339))
+	})
+	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
+		if !requireMethod(w, r, http.MethodPost) {
+			return
+		}
+		handleLogin(w, r, authenticator, version)
+	})
+	mux.HandleFunc("/newuser", func(w http.ResponseWriter, r *http.Request) {
+		if !requireMethod(w, r, http.MethodPost) {
+			return
+		}
+		handleNewUser(w, r, authenticator, adminToken)
+	})
+	mux.HandleFunc("/whoami", func(w http.ResponseWriter, r *http.Request) {
+		if !requireGET(w, r) {
+			return
+		}
+		loginName, ok := authenticatedUser(w, r, authenticator)
+		if !ok {
+			return
+		}
+		writeJSON(w, http.StatusOK, struct {
+			LoginName string `json:"loginname"`
+		}{LoginName: loginName})
+	})
+	mux.HandleFunc("/openapi.json", func(w http.ResponseWriter, r *http.Request) {
+		if !requireGET(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = io.WriteString(w, openAPISpec)
+	})
+	mux.HandleFunc("/docs", func(w http.ResponseWriter, r *http.Request) {
+		if !requireGET(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = io.WriteString(w, swaggerPage)
+	})
+	mux.HandleFunc("GET /getdefaults", func(w http.ResponseWriter, r *http.Request) {
+		topic := r.URL.Query().Get("topic")
+		if !fs.ValidPath(topic) || strings.Contains(topic, "/") {
+			http.Error(w, "topic query parameter is required and must be a single path segment", http.StatusBadRequest)
+			return
+		}
+		data, err := defaults.Files.ReadFile(topic + "/common.json")
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				http.NotFound(w, r)
+				return
+			}
+			log.Printf("read defaults for topic %q: %v", topic, err)
+			http.Error(w, "could not read defaults", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = w.Write(data)
+	})
+	mux.HandleFunc("/addkey", func(w http.ResponseWriter, r *http.Request) {
+		if !requireMethod(w, r, http.MethodPost) {
+			return
+		}
+		handleAddKey(w, r, authenticator, store)
+	})
+	mux.HandleFunc("/delete", func(w http.ResponseWriter, r *http.Request) {
+		if !requireMethod(w, r, http.MethodDelete) {
+			return
+		}
+		handleDeleteKey(w, r, authenticator, store)
+	})
+	mux.HandleFunc("/update", func(w http.ResponseWriter, r *http.Request) {
+		if !requireMethod(w, r, http.MethodPatch) {
+			return
+		}
+		handleUpdateKey(w, r, authenticator, store)
+	})
+	mux.HandleFunc("/get", func(w http.ResponseWriter, r *http.Request) {
+		if !requireGET(w, r) {
+			return
+		}
+		handleGetKey(w, r, authenticator, store)
+	})
+	mux.HandleFunc("/getdatastore", func(w http.ResponseWriter, r *http.Request) {
+		if !requireGET(w, r) {
+			return
+		}
+		handleGetDatastore(w, r, authenticator, store)
+	})
+	mux.HandleFunc("GET /setupdatastore", func(w http.ResponseWriter, r *http.Request) {
+		if !requireGET(w, r) {
+			return
+		}
+		handleGetSetupDatastore(w, r, authenticator, store)
+	})
+	mux.HandleFunc("POST /setupdatastore", func(w http.ResponseWriter, r *http.Request) {
+		if !requireMethod(w, r, http.MethodPost) {
+			return
+		}
+		handleSetupDatastore(w, r, authenticator, store)
+	})
+	mux.HandleFunc("/keysindatastore", func(w http.ResponseWriter, r *http.Request) {
+		if !requireGET(w, r) {
+			return
+		}
+		handleKeysInDatastore(w, r, authenticator, store)
+	})
+	mux.HandleFunc("GET /getdatastorews", func(w http.ResponseWriter, r *http.Request) {
+		handleDatastoreWS(w, r, authenticator, store)
+	})
+	mux.HandleFunc("GET /settings", func(w http.ResponseWriter, r *http.Request) {
+		handleGetSettings(w, r, authenticator, settingsFile)
+	})
+	mux.HandleFunc("POST /settings", func(w http.ResponseWriter, r *http.Request) {
+		handlePostSettings(w, r, settingsFile, authenticator, store)
+	})
+	mux.HandleFunc("GET /refresh", func(w http.ResponseWriter, r *http.Request) {
+		if !requireGET(w, r) {
+			return
+		}
+		handleRefreshSettings(w, r, settingsFile, store)
+	})
+	mux.HandleFunc("POST /datastore/access", func(w http.ResponseWriter, r *http.Request) {
+		if !requireMethod(w, r, http.MethodPost) {
+			return
+		}
+		handleUpdateAccess(w, r, settingsFile, adminToken, store)
+	})
+
+	return withRequestLogging(mux, store)
+}
+
+func withRequestLogging(next http.Handler, store Datastore) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if store == nil || !store.IsLogRequests() {
+			next.ServeHTTP(w, r)
+			return
+		}
+		body := ""
+		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
+			b, _ := io.ReadAll(io.LimitReader(r.Body, 256))
+			body = string(b)
+			r.Body = io.NopCloser(bytes.NewReader(b))
+		}
+		rw := &responseLogger{ResponseWriter: w, captureBody: store.IsLogResponse()}
+		next.ServeHTTP(rw, r)
+		resp := ""
+		if rw.captureBody {
+			resp = rw.body.String()
+		}
+		log.Printf("request: method=%s path=%s query=%s remote=%s ua=%s ct=%s clen=%d body=%s status=%d resp=%s",
+			r.Method, r.URL.Path, r.URL.RawQuery, r.RemoteAddr, r.UserAgent(),
+			r.Header.Get("Content-Type"), r.ContentLength, body, rw.status, resp)
+	})
+}
+
+type responseLogger struct {
+	http.ResponseWriter
+	status      int
+	captureBody bool
+	body        bytes.Buffer
+}
+
+func (rl *responseLogger) WriteHeader(code int) {
+	rl.status = code
+	rl.ResponseWriter.WriteHeader(code)
+}
+
+func (rl *responseLogger) Write(b []byte) (int, error) {
+	if rl.captureBody {
+		rl.body.Write(b)
+	}
+	return rl.ResponseWriter.Write(b)
+}
+
+func (rl *responseLogger) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hj, ok := rl.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, fmt.Errorf("underlying writer does not support hijacking")
+	}
+	return hj.Hijack()
+}
+
+type cachedSettings struct {
+	data    map[string]any
+	modTime time.Time
+}
+
+var settingsCache = struct {
+	mu   sync.RWMutex
+	data map[string]*cachedSettings
+}{data: make(map[string]*cachedSettings)}
+
+func readSettingsCached(path string) (map[string]any, error) {
+	settingsCache.mu.RLock()
+	cached, ok := settingsCache.data[path]
+	settingsCache.mu.RUnlock()
+	if ok {
+		info, err := os.Stat(path)
+		if err == nil && info.ModTime().Equal(cached.modTime) {
+			return cached.data, nil
+		}
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var settings map[string]any
+	if err := json.Unmarshal(data, &settings); err != nil {
+		return nil, err
+	}
+	info, _ := os.Stat(path)
+	settingsCache.mu.Lock()
+	settingsCache.data[path] = &cachedSettings{data: settings, modTime: info.ModTime()}
+	settingsCache.mu.Unlock()
+	return settings, nil
+}
+
+func invalidateSettingsCache(path string) {
+	settingsCache.mu.Lock()
+	delete(settingsCache.data, path)
+	settingsCache.mu.Unlock()
+}
+
+func handleNewUser(w http.ResponseWriter, r *http.Request, authenticator Authenticator, adminToken string) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	var request struct {
+		Token    string `json:"token"`
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		http.Error(w, "invalid JSON request", http.StatusBadRequest)
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
+		return
+	}
+	if request.Token == "" || strings.TrimSpace(request.Username) == "" || request.Password == "" {
+		http.Error(w, "token, username, and password are required", http.StatusBadRequest)
+		return
+	}
+	if !secureTokenEqual(request.Token, adminToken) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	if err := authenticator.AddUser(request.Username, request.Password); errors.Is(err, auth.ErrInvalidNewUser) {
+		http.Error(w, "invalid username or password", http.StatusBadRequest)
+		return
+	} else if errors.Is(err, auth.ErrUserExists) {
+		http.Error(w, "username already exists", http.StatusConflict)
+		return
+	} else if err != nil {
+		log.Printf("create user: %v", err)
+		http.Error(w, "could not create user", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusCreated, struct {
+		Username string `json:"username"`
+	}{Username: strings.TrimSpace(request.Username)})
+}
+
+func requireGET(w http.ResponseWriter, r *http.Request) bool {
+	return requireMethod(w, r, http.MethodGet)
+}
+
+func requireMethod(w http.ResponseWriter, r *http.Request, method string) bool {
+	if r.Method == method {
+		return true
+	}
+	w.Header().Set("Allow", method)
+	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	return false
+}
+
+func handleAddKey(w http.ResponseWriter, r *http.Request, authenticator Authenticator, store Datastore) {
+	loginName, ok := authenticatedUser(w, r, authenticator)
+	if !ok {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	var request struct {
+		Datastore string `json:"datastore"`
+		Key       string `json:"key"`
+		Value     string `json:"value"`
+		ID        string `json:"id,omitempty"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		http.Error(w, "invalid JSON request", http.StatusBadRequest)
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
+		return
+	}
+	if request.Datastore == "" || request.Key == "" || request.Value == "" {
+		http.Error(w, "datastore, key, and value are required", http.StatusBadRequest)
+		return
+	}
+
+	count, err := store.AddKey(request.Datastore, loginName, request.Key, request.Value, request.ID)
+	if err != nil {
+		switch err {
+		case datastore.ErrKeyAlreadyExists, datastore.ErrValueAlreadyExists, datastore.ErrKeyValueAlreadyExists:
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		default:
+			log.Printf("add key: %v", err)
+			http.Error(w, "could not store key", http.StatusInternalServerError)
+			return
+		}
+	}
+	writeJSON(w, http.StatusCreated, struct {
+		Count int `json:"count"`
+	}{Count: count})
+}
+
+func handleDeleteKey(w http.ResponseWriter, r *http.Request, authenticator Authenticator, store Datastore) {
+	loginName, ok := authenticatedUser(w, r, authenticator)
+	if !ok {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	var request struct {
+		Datastore string `json:"datastore"`
+		Key       string `json:"key"`
+		ID        string `json:"id"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		http.Error(w, "invalid JSON request", http.StatusBadRequest)
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
+		return
+	}
+	if request.Datastore == "" || (request.Key == "" && request.ID == "") {
+		http.Error(w, "datastore and either key or id are required", http.StatusBadRequest)
+		return
+	}
+
+	var deleted int
+	var err error
+	if request.ID != "" {
+		deleted, err = store.DeleteID(request.Datastore, loginName, request.ID)
+	} else {
+		deleted, err = store.DeleteKey(request.Datastore, loginName, request.Key)
+	}
+	if err != nil {
+		log.Printf("delete key: %v", err)
+		http.Error(w, "could not delete key", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Deleted int `json:"deleted"`
+	}{Deleted: deleted})
+}
+
+func handleUpdateKey(w http.ResponseWriter, r *http.Request, authenticator Authenticator, store Datastore) {
+	loginName, ok := authenticatedUser(w, r, authenticator)
+	if !ok {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	var request struct {
+		Datastore string `json:"datastore"`
+		Key       string `json:"key"`
+		Value     string `json:"value"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		http.Error(w, "invalid JSON request", http.StatusBadRequest)
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
+		return
+	}
+	if request.Datastore == "" || request.Key == "" || request.Value == "" {
+		http.Error(w, "datastore, key, and value are required", http.StatusBadRequest)
+		return
+	}
+
+	updated, err := store.UpdateKey(request.Datastore, loginName, request.Key, request.Value)
+	if err != nil {
+		log.Printf("update key: %v", err)
+		http.Error(w, "could not update key", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Updated int `json:"updated"`
+	}{Updated: updated})
+}
+
+func handleGetKey(w http.ResponseWriter, r *http.Request, authenticator Authenticator, store Datastore) {
+	loginName, ok := authenticatedUser(w, r, authenticator)
+	if !ok {
+		return
+	}
+
+	datastoreName := r.URL.Query().Get("datastore")
+	key := r.URL.Query().Get("key")
+	if datastoreName == "" || key == "" {
+		http.Error(w, "datastore and key query parameters are required", http.StatusBadRequest)
+		return
+	}
+
+	matches, err := store.GetKey(datastoreName, loginName, key)
+	if err != nil {
+		log.Printf("get key: %v", err)
+		http.Error(w, "could not read key", http.StatusInternalServerError)
+		return
+	}
+	values := make([]string, 0, len(matches))
+	for _, m := range matches {
+		values = append(values, m.Value)
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Values []string `json:"values"`
+	}{Values: values})
+}
+
+func handleGetDatastore(w http.ResponseWriter, r *http.Request, authenticator Authenticator, store Datastore) {
+	loginName, ok := authenticatedUser(w, r, authenticator)
+	if !ok {
+		return
+	}
+
+	datastoreName := r.URL.Query().Get("datastore")
+	if datastoreName == "" {
+		http.Error(w, "datastore query parameter is required", http.StatusBadRequest)
+		return
+	}
+
+	records, err := store.GetDatastore(datastoreName, loginName)
+	if err != nil {
+		log.Printf("get datastore: %v", err)
+		http.Error(w, "could not read datastore", http.StatusInternalServerError)
+		return
+	}
+	rules, err := store.GetRules(datastoreName, loginName)
+	if err != nil {
+		log.Printf("get rules: %v", err)
+		http.Error(w, "could not read datastore rules", http.StatusInternalServerError)
+		return
+	}
+	if records == nil {
+		records = []datastore.Record{}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Datastore string             `json:"datastore"`
+		Rules     datastore.Rules    `json:"rules"`
+		Records   []datastore.Record `json:"records"`
+	}{Datastore: datastoreName, Rules: rules, Records: records})
+}
+
+func handleSetupDatastore(w http.ResponseWriter, r *http.Request, authenticator Authenticator, store Datastore) {
+	loginName, ok := authenticatedUser(w, r, authenticator)
+	if !ok {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	var request struct {
+		Datastore      string `json:"datastore"`
+		KeyUnique      bool   `json:"key_unique"`
+		ValueUnique    bool   `json:"value_unique"`
+		KeyValueUnique bool   `json:"key_value_unique"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		http.Error(w, "invalid JSON request", http.StatusBadRequest)
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
+		return
+	}
+	if request.Datastore == "" {
+		http.Error(w, "datastore is required", http.StatusBadRequest)
+		return
+	}
+
+	rules := datastore.Rules{
+		KeyUnique:      request.KeyUnique,
+		ValueUnique:    request.ValueUnique,
+		KeyValueUnique: request.KeyValueUnique,
+	}
+	if err := store.SetupDatastore(request.Datastore, loginName, rules); err != nil {
+		log.Printf("setup datastore: %v", err)
+		http.Error(w, "could not setup datastore", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Datastore string          `json:"datastore"`
+		Rules     datastore.Rules `json:"rules"`
+	}{Datastore: request.Datastore, Rules: rules})
+}
+
+func handleGetSetupDatastore(w http.ResponseWriter, r *http.Request, authenticator Authenticator, store Datastore) {
+	loginName, ok := authenticatedUser(w, r, authenticator)
+	if !ok {
+		return
+	}
+
+	datastoreName := r.URL.Query().Get("datastore")
+	if datastoreName == "" {
+		http.Error(w, "datastore query parameter is required", http.StatusBadRequest)
+		return
+	}
+
+	rules, err := store.GetRules(datastoreName, loginName)
+	if err != nil {
+		log.Printf("get rules: %v", err)
+		http.Error(w, "could not read datastore rules", http.StatusInternalServerError)
+		return
+	}
+
+	writeJSON(w, http.StatusOK, struct {
+		Datastore string          `json:"datastore"`
+		Rules     datastore.Rules `json:"rules"`
+	}{Datastore: datastoreName, Rules: rules})
+}
+
+func handleKeysInDatastore(w http.ResponseWriter, r *http.Request, authenticator Authenticator, store Datastore) {
+	loginName, ok := authenticatedUser(w, r, authenticator)
+	if !ok {
+		return
+	}
+
+	datastoreName := r.URL.Query().Get("datastore")
+	if datastoreName == "" {
+		http.Error(w, "datastore query parameter is required", http.StatusBadRequest)
+		return
+	}
+
+	keys, err := store.GetKeys(datastoreName, loginName)
+	if err != nil {
+		log.Printf("get keys: %v", err)
+		http.Error(w, "could not read keys", http.StatusInternalServerError)
+		return
+	}
+	if keys == nil {
+		keys = []string{}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Datastore string   `json:"datastore"`
+		Keys      []string `json:"keys"`
+	}{Datastore: datastoreName, Keys: keys})
+}
+
+func handleGetSettings(w http.ResponseWriter, r *http.Request, authenticator Authenticator, settingsFile string) {
+	if _, ok := authenticatedUser(w, r, authenticator); !ok {
+		return
+	}
+	settings, err := readSettingsCached(settingsFile)
+	if err != nil {
+		log.Printf("read settings: %v", err)
+		http.Error(w, "could not read settings", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, settings)
+}
+
+func handlePostSettings(w http.ResponseWriter, r *http.Request, settingsFile string, authenticator Authenticator, store Datastore) {
+	if _, ok := authenticatedUser(w, r, authenticator); !ok {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	var updates struct {
+		Port         *int    `json:"port"`
+		AdminURL     *string `json:"admin_url"`
+		UpstreamAddr *string `json:"upstream_addr"`
+		UpstreamID   *string `json:"upstream_id"`
+		LogRequests  *bool   `json:"log_requests"`
+		LogResponse  *bool   `json:"log_response"`
+	}
+	if err := decoder.Decode(&updates); err != nil {
+		http.Error(w, "invalid JSON request", http.StatusBadRequest)
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
+		return
+	}
+
+	settings, err := readSettingsCached(settingsFile)
+	if err != nil {
+		log.Printf("read settings: %v", err)
+		http.Error(w, "could not read settings", http.StatusInternalServerError)
+		return
+	}
+	changed := false
+
+	if updates.Port != nil {
+		if *updates.Port < 1 || *updates.Port > 65535 {
+			http.Error(w, "invalid port", http.StatusBadRequest)
+			return
+		}
+		if _, ok := settings["port"].(float64); !ok || int(settings["port"].(float64)) != *updates.Port {
+			settings["port"] = *updates.Port
+			changed = true
+		}
+	}
+	if updates.AdminURL != nil {
+		if settings["admin_url"] != *updates.AdminURL {
+			settings["admin_url"] = *updates.AdminURL
+			changed = true
+		}
+	}
+	if updates.UpstreamAddr != nil {
+		if settings["upstream_addr"] != *updates.UpstreamAddr {
+			settings["upstream_addr"] = *updates.UpstreamAddr
+			changed = true
+		}
+	}
+	if updates.UpstreamID != nil {
+		if settings["upstream_id"] != *updates.UpstreamID {
+			settings["upstream_id"] = *updates.UpstreamID
+			changed = true
+		}
+	}
+	if updates.LogRequests != nil {
+		if settings["log_requests"] != *updates.LogRequests {
+			settings["log_requests"] = *updates.LogRequests
+			store.SetLogRequests(*updates.LogRequests)
+			changed = true
+		}
+	}
+	if updates.LogResponse != nil {
+		if settings["log_response"] != *updates.LogResponse {
+			settings["log_response"] = *updates.LogResponse
+			store.SetLogResponse(*updates.LogResponse)
+			changed = true
+		}
+	}
+
+	if !changed {
+		writeJSON(w, http.StatusOK, settings)
+		return
+	}
+
+	backupName := fmt.Sprintf("%s.%s", settingsFile, time.Now().UTC().Format("20060102-150405"))
+	if err := copyFile(settingsFile, backupName); err != nil {
+		log.Printf("backup settings: %v", err)
+		http.Error(w, "could not backup settings", http.StatusInternalServerError)
+		return
+	}
+
+	out, err := json.MarshalIndent(settings, "", "  ")
+	if err != nil {
+		log.Printf("encode settings: %v", err)
+		http.Error(w, "could not encode settings", http.StatusInternalServerError)
+		return
+	}
+	out = append(out, '\n')
+	if err := os.WriteFile(settingsFile, out, 0600); err != nil {
+		log.Printf("write settings: %v", err)
+		http.Error(w, "could not write settings", http.StatusInternalServerError)
+		return
+	}
+	invalidateSettingsCache(settingsFile)
+
+	writeJSON(w, http.StatusOK, settings)
+}
+
+func handleRefreshSettings(w http.ResponseWriter, r *http.Request, settingsFile string, store Datastore) {
+	invalidateSettingsCache(settingsFile)
+	if store != nil {
+		store.InvalidateCache()
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Status string `json:"status"`
+	}{Status: "refreshed"})
+}
+
+func handleUpdateAccess(w http.ResponseWriter, r *http.Request, settingsFile string, adminToken string, store Datastore) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	var request struct {
+		Token  string   `json:"token"`
+		Datastore string  `json:"datastore"`
+		Read   []string `json:"read"`
+		Write  []string `json:"write"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		http.Error(w, "invalid JSON request", http.StatusBadRequest)
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
+		return
+	}
+	if request.Token == "" || request.Datastore == "" {
+		http.Error(w, "token and datastore are required", http.StatusBadRequest)
+		return
+	}
+	if !secureTokenEqual(request.Token, adminToken) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	if err := store.UpdateAccess(request.Datastore, request.Read, request.Write); err != nil {
+		log.Printf("update access: %v", err)
+		http.Error(w, "could not update access", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Datastore string   `json:"datastore"`
+		Read      []string `json:"read"`
+		Write     []string `json:"write"`
+	}{Datastore: request.Datastore, Read: request.Read, Write: request.Write})
+}
+
+var wsUpgrader = websocket.Upgrader{
+	CheckOrigin: func(r *http.Request) bool {
+		return true
+	},
+}
+
+func handleDatastoreWS(w http.ResponseWriter, r *http.Request, authenticator Authenticator, store Datastore) {
+	token := ""
+	fields := strings.Fields(r.Header.Get("Authorization"))
+	if len(fields) == 2 && strings.EqualFold(fields[0], "Bearer") {
+		token = fields[1]
+	}
+	if token == "" {
+		token = strings.TrimSpace(r.Header.Get("AccesToken"))
+	}
+	if token == "" {
+		token = r.URL.Query().Get("token")
+	}
+	if token == "" {
+		http.Error(w, "authorization required", http.StatusUnauthorized)
+		return
+	}
+	if _, err := authenticator.WhoAmI(token); err != nil {
+		if errors.Is(err, auth.ErrInvalidToken) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		log.Printf("validate access token: %v", err)
+		http.Error(w, "could not validate access token", http.StatusInternalServerError)
+		return
+	}
+
+	conn, err := wsUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		log.Printf("websocket upgrade: %v", err)
+		return
+	}
+	defer conn.Close()
+
+	events := store.Subscribe()
+	defer store.Unsubscribe(events)
+
+	for {
+		select {
+		case event, ok := <-events:
+			if !ok {
+				return
+			}
+			if err := conn.WriteJSON(event); err != nil {
+				log.Printf("websocket write: %v", err)
+				return
+			}
+		case <-r.Context().Done():
+			return
+		}
+	}
+}
+
+func handleLogin(w http.ResponseWriter, r *http.Request, authenticator Authenticator, version string) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	var request struct {
+		LoginName string `json:"loginname"`
+		Password  string `json:"password"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		http.Error(w, "invalid JSON request", http.StatusBadRequest)
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
+		return
+	}
+	if strings.TrimSpace(request.LoginName) == "" || request.Password == "" {
+		http.Error(w, "loginname and password are required", http.StatusBadRequest)
+		return
+	}
+
+	token, err := authenticator.Login(request.LoginName, request.Password)
+	if errors.Is(err, auth.ErrInvalidCredentials) {
+		writeUnauthorized(w)
+		return
+	}
+	if errors.Is(err, auth.ErrNoUsersConfigured) {
+		http.Error(w, "no login accounts are configured", http.StatusServiceUnavailable)
+		return
+	}
+	if err != nil {
+		log.Printf("issue access token: %v", err)
+		http.Error(w, "could not issue access token", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		AccessToken string `json:"AccesToken"`
+		Version     string `json:"Version"`
+	}{AccessToken: token, Version: version})
+}
+
+func authenticatedUser(w http.ResponseWriter, r *http.Request, authenticator Authenticator) (string, bool) {
+	token := ""
+	fields := strings.Fields(r.Header.Get("Authorization"))
+	if len(fields) == 2 && strings.EqualFold(fields[0], "Bearer") {
+		token = fields[1]
+	}
+	if token == "" {
+		token = strings.TrimSpace(r.Header.Get("AccesToken"))
+	}
+	if token == "" {
+		writeUnauthorized(w)
+		return "", false
+	}
+	loginName, err := authenticator.WhoAmI(token)
+	if errors.Is(err, auth.ErrInvalidToken) {
+		writeUnauthorized(w)
+		return "", false
+	}
+	if err != nil {
+		log.Printf("validate access token: %v", err)
+		http.Error(w, "could not validate access token", http.StatusInternalServerError)
+		return "", false
+	}
+	return loginName, true
+}
+
+func writeUnauthorized(w http.ResponseWriter) {
+	w.Header().Set("WWW-Authenticate", "Bearer")
+	http.Error(w, "unauthorized", http.StatusUnauthorized)
+}
+
+func secureTokenEqual(got, expected string) bool {
+	if expected == "" {
+		return false
+	}
+	gotHash := sha256.Sum256([]byte(got))
+	expectedHash := sha256.Sum256([]byte(expected))
+	return subtle.ConstantTimeCompare(gotHash[:], expectedHash[:]) == 1
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		log.Printf("write JSON response: %v", err)
+	}
+}
+
+func copyFile(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.Create(dst)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	if _, err := io.Copy(out, in); err != nil {
+		return err
+	}
+	return out.Sync()
+}

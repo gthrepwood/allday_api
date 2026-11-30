@@ -1,0 +1,18 @@
+services:
+  api-collection:
+    image: docker.io/gthrepwood/api_collection:v1.0.1
+    container_name: api-collection
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:8080"
+    volumes:
+      - /mnt/user/appdata/api-collection:/data
+    environment:
+      SECRETS_FILE: /data/secrets.json
+      SETTINGS_FILE: /data/settings.json
+      LISTEN_ADDR: ":8080"
+      APISIX_ADMIN_URL: "${APISIX_ADMIN_URL:-http://192.168.100.227:9180/apisix/admin}"
+      APISIX_UPSTREAM_ADDR: "${APISIX_UPSTREAM_ADDR:-}"
+      APISIX_UPSTREAM_ID: "${APISIX_UPSTREAM_ID:-go-time-upstream}"
+      APISIX_API_KEY: "${APISIX_API_KEY:-}"
+      ALLDAY_ADMIN_TOKEN: ${ALLDAY_ADMIN_TOKEN:-}

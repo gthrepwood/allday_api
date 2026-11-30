@@ -1,0 +1,290 @@
+{
+  "hu": {
+    "todo_categories": [
+      {
+        "name": "Semmi!",
+        "items": []
+      },
+      {
+        "name": "Háztartás és takarítás",
+        "items": [
+          "Porszívózás",
+          "Felmosás",
+          "Portörlés",
+          "Fürdőszoba takarítása",
+          "WC-pucolás",
+          "Mosogatás / mosogatógép kipakolása",
+          "Mosás (fehér, színes, sötét)",
+          "Teregetés és ruhák hajtogatása",
+          "Vasalás",
+          "Ágyneműcsere",
+          "Szemét és szelektív hulladék kivitele",
+          "Szobanövények locsolása"
+        ]
+      },
+      {
+        "name": "Bevásárlás és étkezés",
+        "items": [
+          "Heti nagybevásárlás",
+          "Pékáru és tejtermékek pótlása",
+          "Zöldség és gyümölcs vásárlása",
+          "Drogériás és tisztítószerek beszerzése",
+          "Heti menü megtervezése",
+          "Ebéd / vacsora megfőzése",
+          "Hűtő átnézése, lejárt ételek kidobása",
+          "Visszaváltható palackok (REpont) elvitele",
+          "Kávé és tea készlet feltöltése",
+          "Kamra rendszerezése",
+          "Online rendelés / csomagátvétel",
+          "Fűszerek és alapélelmiszerek pótlása"
+        ]
+      },
+      {
+        "name": "Munka és karrier",
+        "items": [
+          "Beérkező e-mailek megválaszolása",
+          "Napi prioritások kijelölése",
+          "Meetingekre való felkészülés",
+          "Heti riport / beszámoló elkészítése",
+          "Projekt határidők ellenőrzése",
+          "Csapattagokkal való egyeztetés",
+          "Dokumentáció frissítése",
+          "Számlázás és adminisztráció",
+          "Szakmai cikk vagy tananyag elolvasása",
+          "Asztal és digitális mappák rendszerezése",
+          "Ügyfélhívások lebonyolítása",
+          "Következő heti naptár átnézése"
+        ]
+      },
+      {
+        "name": "Pénzügyek és hivatalos ügyintézés",
+        "items": [
+          "Közüzemi számlák befizetése",
+          "Mérőórák diktálása (villany, gáz, víz)",
+          "Közös költség utalása",
+          "Havi költségvetés átnézése",
+          "Megtakarítás átutalása",
+          "Előfizetések ellenőrzése",
+          "Postai küldemény feladása / átvétele",
+          "Banki ügyintézés",
+          "Adóbevallás / hivatalos dokumentumok rendezése",
+          "Biztosítások évfordulójának ellenőrzése",
+          "Garancialevelek és blokkok elrakása",
+          "Ügyfélkapus értesítések megnézése"
+        ]
+      },
+      {
+        "name": "Egészség és önfejlesztés",
+        "items": [
+          "Edzés / sportolás",
+          "Napi 10 000 lépés / séta",
+          "Vitaminok és gyógyszerek bevétele",
+          "Fogorvosi kontroll időpontfoglalás",
+          "Éves labor és szűrővizsgálatok",
+          "Rendszeres gyógyszerek felíratása",
+          "Megfelelő vízfogyasztás követése",
+          "Olvasás (legalább 20 oldal)",
+          "Nyelvtanulás",
+          "Meditáció / pihenés",
+          "Korai lefekvés (8 óra alvás)",
+          "Képernyőidő csökkentése este"
+        ]
+      },
+      {
+        "name": "Család, gyerekek és társas élet",
+        "items": [
+          "Szülők / nagyszülők felhívása",
+          "Baráti találkozó leszervezése",
+          "Születésnapi / névnapi ajándék beszerzése",
+          "Gyerekek különóráinak logisztikája",
+          "Iskolai / óvodai üzenetek ellenőrzése",
+          "Szülői értekezleten való részvétel",
+          "Kisállat etetése és sétáltatása",
+          "Állatorvosi oltás / féreghajtás",
+          "Családi program tervezése hétvégére",
+          "Közös vacsora szervezése",
+          "Kölcsönkért dolgok visszaadása",
+          "Gratulációk elküldése ünnepekre"
+        ]
+      },
+      {
+        "name": "Otthoni karbantartás és autó",
+        "items": [
+          "Kiégett villanykörték cseréje",
+          "Vízkőtelenítés (kávéfőző, vízforraló, csapok)",
+          "Lomtalanítás / felesleges ruhák szelektálása",
+          "Szerelő hívása (víz, gáz, villany)",
+          "Fűnyírás és kerti munkák",
+          "Autó tankolása",
+          "Autómosás és belső porszívózás",
+          "Téli / nyári gumicsere",
+          "Műszaki vizsga és kötelező biztosítás ellenőrzése",
+          "Ablakmosó folyadék feltöltése",
+          "Fűtés / klíma karbantartása",
+          "Szezonális ruhák elpakolása"
+        ]
+      },
+      {
+        "name": "Szabadidő és utazás",
+        "items": [
+          "Szállás lefoglalása",
+          "Repülőjegy / vonatjegy megvétele",
+          "Utasbiztosítás megkötése",
+          "Csomagolási lista összeállítása",
+          "Útlevél / személyi érvényességének ellenőrzése",
+          "Könyvek listája, amiket el akarok olvasni",
+          "Filmek és sorozatok listája",
+          "Kipróbálandó éttermek és kávézók",
+          "Hétvégi kirándulás megtervezése",
+          "Jegyvásárlás koncertre / színházba",
+          "Fotók rendszerezése és biztonsági mentése",
+          "Hobbi projekt folytatása"
+        ]
+      }
+    ]
+  },
+  "en": {
+    "todo_categories": [
+      {
+        "name": "None",
+        "items": []
+      },
+      {
+        "name": "Household and Cleaning",
+        "items": [
+          "Vacuuming",
+          "Mopping",
+          "Dusting",
+          "Bathroom cleaning",
+          "Toilet scrubbing",
+          "Dishes / unload dishwasher",
+          "Laundry (whites, colors, darks)",
+          "Hanging and folding clothes",
+          "Ironing",
+          "Bed linen change",
+          "Trash and recycling out",
+          "Watering houseplants"
+        ]
+      },
+      {
+        "name": "Shopping and Meals",
+        "items": [
+          "Weekly grocery shopping",
+          "Bakery and dairy restock",
+          "Vegetable and fruit shopping",
+          "Drugstore and cleaning supplies",
+          "Weekly meal planning",
+          "Cooking lunch / dinner",
+          "Fridge check, toss expired food",
+          "Returnable bottles (deposit) drop-off",
+          "Coffee and tea restock",
+          "Pantry organization",
+          "Online order / package pickup",
+          "Spices and staples restock"
+        ]
+      },
+      {
+        "name": "Work and Career",
+        "items": [
+          "Reply to incoming emails",
+          "Set daily priorities",
+          "Prepare for meetings",
+          "Write weekly report",
+          "Check project deadlines",
+          "Sync with team members",
+          "Update documentation",
+          "Invoicing and admin",
+          "Read professional article or material",
+          "Organize desk and digital folders",
+          "Handle client calls",
+          "Review next week's calendar"
+        ]
+      },
+      {
+        "name": "Finance and Official Matters",
+        "items": [
+          "Pay utility bills",
+          "Read meters (electric, gas, water)",
+          "Transfer shared expenses",
+          "Review monthly budget",
+          "Transfer to savings",
+          "Check subscriptions",
+          "Send / receive mail",
+          "Banking errands",
+          "Tax return / official documents",
+          "Check insurance renewal dates",
+          "File warranties and manuals",
+          "Check Client Gateway notifications"
+        ]
+      },
+      {
+        "name": "Health and Personal Growth",
+        "items": [
+          "Workout / exercise",
+          "Daily 10,000 steps / walk",
+          "Take vitamins and meds",
+          "Schedule dentist appointment",
+          "Annual lab and screening tests",
+          "Refill recurring prescriptions",
+          "Track adequate water intake",
+          "Reading (at least 20 pages)",
+          "Language learning",
+          "Meditation / relaxation",
+          "Early bedtime (8 hours sleep)",
+          "Reduce evening screen time"
+        ]
+      },
+      {
+        "name": "Family, Kids and Social Life",
+        "items": [
+          "Call parents / grandparents",
+          "Organize meetup with friends",
+          "Buy birthday / name day gift",
+          "Kids' extracurricular logistics",
+          "Check school / kindergarten messages",
+          "Attend parent-teacher meeting",
+          "Pet feeding and walking",
+          "Vet vaccination / deworming",
+          "Plan family weekend activity",
+          "Organize family dinner",
+          "Return borrowed items",
+          "Send greetings for holidays"
+        ]
+      },
+      {
+        "name": "Home Maintenance and Car",
+        "items": [
+          "Replace burnt-out light bulbs",
+          "Descaling (coffee maker, kettle, faucets)",
+          "Decluttering / sort out old clothes",
+          "Call repairman (water, gas, electric)",
+          "Lawn mowing and garden work",
+          "Car refuel",
+          "Car wash and interior vacuum",
+          "Winter / summer tire change",
+          "Vehicle inspection and mandatory insurance check",
+          "Refill windshield washer fluid",
+          "Heating / AC maintenance",
+          "Pack away seasonal clothes"
+        ]
+      },
+      {
+        "name": "Leisure and Travel",
+        "items": [
+          "Book accommodation",
+          "Buy flight / train ticket",
+          "Get travel insurance",
+          "Create packing list",
+          "Check passport / ID validity",
+          "Book list for reading",
+          "Movies and series list",
+          "Restaurants and cafes to try",
+          "Plan weekend trip",
+          "Buy concert / theater tickets",
+          "Organize and backup photos",
+          "Continue hobby project"
+        ]
+      }
+    ]
+  }
+}

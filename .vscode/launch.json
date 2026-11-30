@@ -1,0 +1,14 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Launch Go Time Server",
+      "type": "go",
+      "request": "launch",
+      "mode": "auto",
+      "program": "${workspaceFolder}/cmd/api-collection",
+      "cwd": "${workspaceFolder}",
+      "buildFlags": "-buildvcs=false"
+    }
+  ]
+}

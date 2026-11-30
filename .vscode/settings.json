@@ -1,0 +1,6 @@
+{
+  "workbench.tree.indent": 18,
+  "workbench.tree.renderIndentGuides": "always",
+  "workbench.iconTheme": "vs-minimal",
+  "scm.showChangesAsTree": true
+}

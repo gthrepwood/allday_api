@@ -1,0 +1,81 @@
+# example .ENV
+# APISIX_API_KEY=*************
+# APISIX_UPSTREAM_ADDR=localhost:8080
+
+
+services:
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.17
+    container_name: apisix-etcd
+    restart: unless-stopped
+    environment:
+      ETCD_NAME: etcd0
+      ETCD_DATA_DIR: /etcd-data
+      ETCD_LISTEN_CLIENT_URLS: http://0.0.0.0:2379
+      ETCD_ADVERTISE_CLIENT_URLS: http://etcd:2379
+    volumes:
+      - /mnt/user/appdata/apisix/etcd:/etcd-data
+    networks:
+      - apisix
+    # etcd is intentionally not published to the LAN (it has no authentication).
+    healthcheck:
+      test: ["CMD", "etcdctl", "endpoint", "health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  apisix:
+    image: apache/apisix:3.16.0-ubuntu
+    container_name: apisix
+    restart: unless-stopped
+    depends_on:
+      etcd:
+        condition: service_healthy
+    volumes:
+      - /mnt/user/appdata/apisix/apisix-config.yaml:/usr/local/apisix/conf/config.yaml:ro
+    ports:
+      - "9080:9080" # HTTP gateway
+      - "9443:9443" # HTTPS gateway
+      - "9180:9180" # Admin API; restrict access to trusted hosts
+    networks:
+      - apisix
+
+  apisix-dashboard:
+    image: apache/apisix-dashboard:3.0.1-alpine
+    container_name: apisix-dashboard
+    restart: unless-stopped
+    depends_on:
+      etcd:
+        condition: service_healthy
+    volumes:
+      - /mnt/user/appdata/apisix/dashboard-conf.yaml:/usr/local/apisix-dashboard/conf/conf.yaml:ro
+    ports:
+      - "9000:9000" # Dashboard UI (change the left side if 9000 is taken)
+    networks:
+      - apisix
+    labels:
+      net.unraid.docker.webui: "http://192.168.100.227:9000"
+
+  api-collection:
+    image: docker.io/gthrepwood/api_collection:latest
+    container_name: api-collection
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8080}:8080"
+    volumes:
+      - /mnt/user/appdata/api-collection:/data
+    environment:
+      SECRETS_FILE: /data/secrets.json
+      SETTINGS_FILE: /data/settings.json
+      LISTEN_ADDR: ":8080"
+      APISIX_ADMIN_URL: "${APISIX_ADMIN_URL:-http://apisix:9180/apisix/admin}"
+      APISIX_UPSTREAM_ADDR: "${APISIX_UPSTREAM_ADDR:-http://api-collection:8080}"
+      APISIX_UPSTREAM_ID: "${APISIX_UPSTREAM_ID:-go-time-upstream}"
+      APISIX_API_KEY: "${APISIX_API_KEY:-}"
+      ALLDAY_ADMIN_TOKEN: "${ALLDAY_ADMIN_TOKEN:-}"
+    networks:
+      - apisix
+
+networks:
+  apisix:
+    driver: bridge
