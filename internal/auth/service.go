@@ -2,14 +2,20 @@ package auth
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,7 +23,10 @@ import (
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
+	"github.com/golang-jwt/jwt/v5"
 )
+
+type bigInt = big.Int
 
 const TokenLifetime = 60 * time.Minute
 
@@ -29,6 +38,7 @@ var (
 	ErrNoUsersConfigured  = errors.New("no login accounts are configured")
 	ErrInvalidNewUser     = errors.New("invalid new user")
 	ErrUserExists         = errors.New("login name already exists")
+	ErrInvalidGoogleToken = errors.New("invalid Google ID token")
 	loginFileMu           sync.Mutex
 )
 
@@ -213,6 +223,229 @@ func (s *Service) Login(loginName, password string) (string, error) {
 		return "", err
 	}
 	return token, nil
+}
+
+// LoginWithGoogle verifies a Google ID token and returns an access token.
+// If the user doesn't exist yet, a new account is created with a random password.
+// The Google client ID must be configured for the audience check.
+func (s *Service) LoginWithGoogle(ctx context.Context, idToken, googleClientID string) (string, error) {
+	if idToken == "" {
+		return "", ErrInvalidGoogleToken
+	}
+	if googleClientID == "" {
+		return "", fmt.Errorf("google client ID not configured")
+	}
+
+	// Parse the token to get the kid from header
+	parser := jwt.NewParser(jwt.WithoutClaimsValidation())
+	token, _, err := parser.ParseUnverified(idToken, jwt.MapClaims{})
+	if err != nil {
+		return "", fmt.Errorf("parse ID token: %w", err)
+	}
+
+	kid, ok := token.Header["kid"].(string)
+	if !ok || kid == "" {
+		return "", fmt.Errorf("missing kid in token header")
+	}
+
+	// Fetch Google's JWKS
+	jwks, err := fetchGoogleJWKS(ctx)
+	if err != nil {
+		return "", fmt.Errorf("fetch Google JWKS: %w", err)
+	}
+
+	// Find the matching key
+	var key *rsa.PublicKey
+	for _, k := range jwks.Keys {
+		if k.Kid == kid {
+			key, err = jwt.ParseRSAPublicKeyFromPEM([]byte(k.PublicKeyPEM()))
+			if err != nil {
+				return "", fmt.Errorf("parse RSA public key: %w", err)
+			}
+			break
+		}
+	}
+	if key == nil {
+		return "", fmt.Errorf("no matching key found for kid: %s", kid)
+	}
+
+	// Parse and verify the token with the key
+	claims := jwt.MapClaims{}
+	_, err = jwt.ParseWithClaims(idToken, claims, func(t *jwt.Token) (any, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {
+			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
+		}
+		return key, nil
+	}, jwt.WithAudience(googleClientID), jwt.WithIssuer("https://accounts.google.com"), jwt.WithIssuer("accounts.google.com"))
+	if err != nil {
+		return "", fmt.Errorf("verify ID token: %w", err)
+	}
+
+	// Extract email from claims
+	emailRaw, ok := claims["email"]
+	if !ok {
+		return "", fmt.Errorf("no email in Google ID token")
+	}
+	emailStr := strings.TrimSpace(fmt.Sprintf("%v", emailRaw))
+	if emailStr == "" {
+		return "", fmt.Errorf("empty email in Google ID token")
+	}
+
+	// Check if user exists (by email as login name)
+	loginName := emailStr
+
+	s.mu.RLock()
+	_, exists := s.passwordHashes[loginName]
+	s.mu.RUnlock()
+
+	if !exists {
+		// Create new user with random password (they'll only login via Google)
+		randomPassword := make([]byte, 32)
+		if _, err := rand.Read(randomPassword); err != nil {
+			return "", fmt.Errorf("generate random password: %w", err)
+		}
+		passwordHash, err := bcrypt.GenerateFromPassword(randomPassword, bcrypt.DefaultCost)
+		if err != nil {
+			return "", fmt.Errorf("hash random password: %w", err)
+		}
+
+		loginFileMu.Lock()
+		s.mu.Lock()
+		updated := make(map[string]string, len(s.passwordHashes)+1)
+		for name, hash := range s.passwordHashes {
+			updated[name] = hash
+		}
+		updated[loginName] = string(passwordHash)
+		data, err := json.MarshalIndent(loginFile{Users: updated}, "", "  ")
+		if err != nil {
+			s.mu.Unlock()
+			loginFileMu.Unlock()
+			return "", fmt.Errorf("encode login file: %w", err)
+		}
+		data = append(data, '\n')
+		if err := writeAtomicFile(s.loginFile, data, ".logins-*"); err != nil {
+			s.mu.Unlock()
+			loginFileMu.Unlock()
+			return "", fmt.Errorf("save new login: %w", err)
+		}
+		s.passwordHashes = updated
+		s.mu.Unlock()
+		loginFileMu.Unlock()
+	}
+
+	// Now get or create token for this user
+	if existing, err := s.findValidToken(loginName); err == nil && existing != "" {
+		return existing, nil
+	}
+
+	randomToken := make([]byte, 32)
+	if _, err := rand.Read(randomToken); err != nil {
+		return "", fmt.Errorf("generate access token: %w", err)
+	}
+	accessToken := base64.RawURLEncoding.EncodeToString(randomToken)
+	record := tokenRecord{
+		LoginName: loginName,
+		ExpiresAt: time.Now().UTC().Add(TokenLifetime),
+	}
+	data, err := json.Marshal(record)
+	if err != nil {
+		return "", fmt.Errorf("encode token record: %w", err)
+	}
+	if err := s.writeTokenRecord(accessToken, data); err != nil {
+		return "", err
+	}
+	if err := s.saveLoginTokenIndex(loginName, accessToken); err != nil {
+		return "", err
+	}
+	return accessToken, nil
+}
+
+// googleJWKS represents the JSON Web Key Set from Google
+type googleJWKS struct {
+	Keys []googleJWK `json:"keys"`
+}
+
+type googleJWK struct {
+	Kid string `json:"kid"`
+	Kty string `json:"kty"`
+	N   string `json:"n"`
+	E   string `json:"e"`
+	Alg string `json:"alg"`
+	Use string `json:"use"`
+}
+
+func (k *googleJWK) PublicKeyPEM() string {
+	// Convert JWK to PEM format
+	nBytes, err := base64.RawURLEncoding.DecodeString(k.N)
+	if err != nil {
+		return ""
+	}
+	eBytes, err := base64.RawURLEncoding.DecodeString(k.E)
+	if err != nil {
+		return ""
+	}
+
+	var e int
+	for _, b := range eBytes {
+		e = e<<8 + int(b)
+	}
+
+	n := new(bigInt).SetBytes(nBytes)
+	pubKey := &rsa.PublicKey{N: n, E: e}
+
+	pemBytes := pem.EncodeToMemory(&pem.Block{
+		Type:  "PUBLIC KEY",
+		Bytes: x509.MarshalPKCS1PublicKey(pubKey),
+	})
+	return string(pemBytes)
+}
+
+var googleJWKSCache struct {
+	mu       sync.RWMutex
+	jwks     *googleJWKS
+	fetchedAt time.Time
+}
+
+func fetchGoogleJWKS(ctx context.Context) (*googleJWKS, error) {
+	googleJWKSCache.mu.RLock()
+	if googleJWKSCache.jwks != nil && time.Since(googleJWKSCache.fetchedAt) < 24*time.Hour {
+		jwks := googleJWKSCache.jwks
+		googleJWKSCache.mu.RUnlock()
+		return jwks, nil
+	}
+	googleJWKSCache.mu.RUnlock()
+
+	googleJWKSCache.mu.Lock()
+	defer googleJWKSCache.mu.Unlock()
+
+	// Double-check after acquiring lock
+	if googleJWKSCache.jwks != nil && time.Since(googleJWKSCache.fetchedAt) < 24*time.Hour {
+		return googleJWKSCache.jwks, nil
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.googleapis.com/oauth2/v3/certs", nil)
+	if err != nil {
+		return nil, err
+	}
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("unexpected status: %d", resp.StatusCode)
+	}
+
+	var jwks googleJWKS
+	if err := json.NewDecoder(resp.Body).Decode(&jwks); err != nil {
+		return nil, err
+	}
+
+	googleJWKSCache.jwks = &jwks
+	googleJWKSCache.fetchedAt = time.Now()
+	return &jwks, nil
 }
 
 func (s *Service) findValidToken(loginName string) (string, error) {

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1416,6 +1417,10 @@ type failingAuthenticator struct {
 }
 
 func (a failingAuthenticator) Login(string, string) (string, error) {
+	return "", a.err
+}
+
+func (a failingAuthenticator) LoginWithGoogle(ctx context.Context, idToken, googleClientID string) (string, error) {
 	return "", a.err
 }
 

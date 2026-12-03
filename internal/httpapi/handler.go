@@ -3,6 +3,7 @@ package httpapi
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
@@ -27,6 +28,7 @@ import (
 
 type Authenticator interface {
 	Login(loginName, password string) (string, error)
+	LoginWithGoogle(ctx context.Context, idToken, googleClientID string) (string, error)
 	WhoAmI(token string) (string, error)
 	AddUser(loginName, password string) error
 }
@@ -65,6 +67,12 @@ func NewHandler(authenticator Authenticator, adminToken string, store Datastore,
 			return
 		}
 		handleLogin(w, r, authenticator, version)
+	})
+	mux.HandleFunc("/login/google", func(w http.ResponseWriter, r *http.Request) {
+		if !requireMethod(w, r, http.MethodPost) {
+			return
+		}
+		handleLoginWithGoogle(w, r, authenticator, version, settingsFile)
 	})
 	mux.HandleFunc("/newuser", func(w http.ResponseWriter, r *http.Request) {
 		if !requireMethod(w, r, http.MethodPost) {
@@ -655,13 +663,14 @@ func handlePostSettings(w http.ResponseWriter, r *http.Request, settingsFile str
 	decoder.DisallowUnknownFields()
 
 	var updates struct {
-		Port         *int    `json:"port"`
-		AdminURL     *string `json:"admin_url"`
-		UpstreamAddr *string `json:"upstream_addr"`
-		UpstreamID   *string `json:"upstream_id"`
-		LogRequests  *bool   `json:"log_requests"`
-		LogResponse  *bool   `json:"log_response"`
-		Web          *string `json:"web"`
+		Port            *int    `json:"port"`
+		AdminURL        *string `json:"admin_url"`
+		UpstreamAddr    *string `json:"upstream_addr"`
+		UpstreamID      *string `json:"upstream_id"`
+		LogRequests     *bool   `json:"log_requests"`
+		LogResponse     *bool   `json:"log_response"`
+		Web             *string `json:"web"`
+		GoogleClientID  *string `json:"google_client_id"`
 	}
 	if err := decoder.Decode(&updates); err != nil {
 		http.Error(w, "invalid JSON request", http.StatusBadRequest)
@@ -726,6 +735,12 @@ func handlePostSettings(w http.ResponseWriter, r *http.Request, settingsFile str
 	if updates.Web != nil {
 		if settings["web"] != *updates.Web {
 			settings["web"] = *updates.Web
+			changed = true
+		}
+	}
+	if updates.GoogleClientID != nil {
+		if settings["google_client_id"] != *updates.GoogleClientID {
+			settings["google_client_id"] = *updates.GoogleClientID
 			changed = true
 		}
 	}
@@ -902,6 +917,53 @@ func handleLogin(w http.ResponseWriter, r *http.Request, authenticator Authentic
 	}
 	if err != nil {
 		log.Printf("issue access token: %v", err)
+		http.Error(w, "could not issue access token", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		AccessToken string `json:"AccesToken"`
+		Version     string `json:"Version"`
+	}{AccessToken: token, Version: version})
+}
+
+func handleLoginWithGoogle(w http.ResponseWriter, r *http.Request, authenticator Authenticator, version string, settingsFile string) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	var request struct {
+		IDToken string `json:"id_token"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		http.Error(w, "invalid JSON request", http.StatusBadRequest)
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
+		return
+	}
+	if request.IDToken == "" {
+		http.Error(w, "id_token is required", http.StatusBadRequest)
+		return
+	}
+
+	// Get Google Client ID from settings
+	settings, err := readSettingsCached(settingsFile)
+	if err != nil {
+		log.Printf("read settings for google client ID: %v", err)
+		http.Error(w, "could not read settings", http.StatusInternalServerError)
+		return
+	}
+	googleClientID, _ := settings["google_client_id"].(string)
+
+	token, err := authenticator.LoginWithGoogle(r.Context(), request.IDToken, googleClientID)
+	if errors.Is(err, auth.ErrInvalidGoogleToken) {
+		writeUnauthorized(w)
+		return
+	}
+	if err != nil {
+		log.Printf("issue access token via Google: %v", err)
 		http.Error(w, "could not issue access token", http.StatusInternalServerError)
 		return
 	}
