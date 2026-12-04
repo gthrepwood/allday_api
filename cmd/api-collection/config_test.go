@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -140,7 +141,7 @@ func TestRunReturnsConfigurationError(t *testing.T) {
 	setWorkingDirectory(t, t.TempDir())
 	t.Setenv("APISIX_API_KEY", "")
 	t.Setenv("SECRETS_FILE", "./data/secrets.json")
-	if err := run(); err == nil {
+	if err := run(context.Background()); err == nil {
 		t.Fatal("run() succeeded without an API key")
 	}
 }

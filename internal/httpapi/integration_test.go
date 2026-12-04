@@ -13,13 +13,13 @@ import (
 )
 
 var (
-	testBaseURL  = flag.String("test.baseurl", "", "Base URL for integration tests (e.g., http://localhost:8080 or https://api.example.com)")
+	testBaseURL    = flag.String("test.baseurl", "", "Base URL for integration tests (e.g., http://localhost:8080 or https://api.example.com)")
 	testAdminToken = flag.String("test.admintoken", "", "Admin token for creating test user (from data/secrets.json)")
-	testUsername = flag.String("test.username", "test-user", "Username for test account")
-	testPassword = flag.String("test.password", "test-password", "Password for test account")
-	testDatastore = flag.String("test.datastore", "test-datastore", "Datastore name for tests")
-	testKey      = flag.String("test.key", "test-key", "Key for tests")
-	testValue    = flag.String("test.value", "test-value", "Value for tests")
+	testUsername   = flag.String("test.username", "test-user", "Username for test account")
+	testPassword   = flag.String("test.password", "test-password", "Password for test account")
+	testDatastore  = flag.String("test.datastore", "test-datastore", "Datastore name for tests")
+	testKey        = flag.String("test.key", "test-key", "Key for tests")
+	testValue      = flag.String("test.value", "test-value", "Value for tests")
 )
 
 func getBearerToken(t *testing.T, baseURL, adminToken, username, password string) string {

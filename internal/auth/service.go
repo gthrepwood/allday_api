@@ -18,12 +18,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
 	"github.com/golang-jwt/jwt/v5"
+	"golang.org/x/crypto/bcrypt"
 )
 
 type bigInt = big.Int
@@ -269,16 +270,18 @@ func (s *Service) LoginWithGoogle(ctx context.Context, idToken, googleClientID s
 		return "", fmt.Errorf("no matching key found for kid: %s", kid)
 	}
 
-	// Parse and verify the token with the key
+	// Parse and verify the token with the key.
+	// Google ID tokens are always issued by https://accounts.google.com; pass a single
+	// WithIssuer (golang-jwt v5 overwrites expectedIss on each call, it does not append).
 	claims := jwt.MapClaims{}
 	_, err = jwt.ParseWithClaims(idToken, claims, func(t *jwt.Token) (any, error) {
 		if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
 		}
 		return key, nil
-	}, jwt.WithAudience(googleClientID), jwt.WithIssuer("https://accounts.google.com"), jwt.WithIssuer("accounts.google.com"))
+	}, jwt.WithAudience(googleClientID), jwt.WithIssuer("https://accounts.google.com"))
 	if err != nil {
-		return "", fmt.Errorf("verify ID token: %w", err)
+		return "", fmt.Errorf("verify ID token: %w (expected audience %q, token aud=%v iss=%v)", err, googleClientID, claims["aud"], claims["iss"])
 	}
 
 	// Extract email from claims
@@ -401,8 +404,8 @@ func (k *googleJWK) PublicKeyPEM() string {
 }
 
 var googleJWKSCache struct {
-	mu       sync.RWMutex
-	jwks     *googleJWKS
+	mu        sync.RWMutex
+	jwks      *googleJWKS
 	fetchedAt time.Time
 }
 
@@ -545,6 +548,18 @@ func (s *Service) AddUser(loginName, password string) error {
 	}
 	s.passwordHashes = updated
 	return nil
+}
+
+// ListUsers returns the sorted list of configured login names.
+func (s *Service) ListUsers() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	names := make([]string, 0, len(s.passwordHashes))
+	for name := range s.passwordHashes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
 
 func (s *Service) WhoAmI(token string) (string, error) {

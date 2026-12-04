@@ -851,12 +851,12 @@ func TestUpdateAccessEndpoint(t *testing.T) {
 		t.Fatalf("POST /datastore/access missing datastore status = %d, want 400", missingDsResp.Code)
 	}
 
-	// Wrong method returns 405
+	// Wrong method returns 401 (authentication required)
 	getReq := httptest.NewRequest(http.MethodGet, "/datastore/access", nil)
 	getResp := httptest.NewRecorder()
 	handler.ServeHTTP(getResp, getReq)
-	if getResp.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("GET /datastore/access status = %d, want 405", getResp.Code)
+	if getResp.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /datastore/access status = %d, want 401", getResp.Code)
 	}
 }
 
@@ -1233,6 +1233,141 @@ func TestKeysInDatastoreEndpoint(t *testing.T) {
 	}
 }
 
+func TestAuthorizeAndKeysInDatastore(t *testing.T) {
+	handler, _ := newTestHandlerWithSQL(t)
+
+	login := func(username string) string {
+		loginRequest := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(fmt.Sprintf(`{"loginname":"%s","password":"secret"}`, username)))
+		loginResponse := httptest.NewRecorder()
+		handler.ServeHTTP(loginResponse, loginRequest)
+		if loginResponse.Code != http.StatusOK {
+			t.Fatalf("POST /login for %s status = %d, want 200", username, loginResponse.Code)
+		}
+		var loginBody struct {
+			AccessToken string `json:"AccesToken"`
+		}
+		if err := json.Unmarshal(loginResponse.Body.Bytes(), &loginBody); err != nil {
+			t.Fatal(err)
+		}
+		return loginBody.AccessToken
+	}
+
+	createUser := func(username string) {
+		newUserRequest := httptest.NewRequest(http.MethodPost, "/newuser", strings.NewReader(fmt.Sprintf(`{"token":"local-admin-token","username":"%s","password":"secret"}`, username)))
+		newUserResponse := httptest.NewRecorder()
+		handler.ServeHTTP(newUserResponse, newUserRequest)
+		if newUserResponse.Code != http.StatusCreated {
+			t.Fatalf("POST /newuser for %s status = %d, want 201", username, newUserResponse.Code)
+		}
+	}
+
+	// Grant write access to app datastore for both users using admin token
+	// user1 gets read+write, user2 gets write only (key-level read via /authorize)
+	grantAccess := func(datastore string, read, write []string) {
+		body := fmt.Sprintf(`{"token":"local-admin-token","datastore":"%s","read":%s,"write":%s}`, datastore, toJSON(read), toJSON(write))
+		req := httptest.NewRequest(http.MethodPost, "/datastore/access", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("POST /datastore/access status = %d, want 200: %s", resp.Code, resp.Body.String())
+		}
+	}
+
+	createUser("user1")
+	createUser("user2")
+	grantAccess("app", []string{"user1"}, []string{"user1", "user2"})
+
+	user1Token := login("user1")
+	user2Token := login("user2")
+
+	addKey := func(token, datastore, key, value string) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"datastore":"%s","key":"%s","value":"%s"}`, datastore, key, value)
+		req := httptest.NewRequest(http.MethodPost, "/addkey", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		return resp
+	}
+
+	authorize := func(token, datastore, key, user string, read, write bool) *httptest.ResponseRecorder {
+		body := fmt.Sprintf(`{"datastore":"%s","key":"%s","user":"%s","read":%v,"write":%v}`, datastore, key, user, read, write)
+		req := httptest.NewRequest(http.MethodPost, "/authorize", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		return resp
+	}
+
+	getKeys := func(token, datastore string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/keysindatastore?datastore=%s", datastore), nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp := httptest.NewRecorder()
+		handler.ServeHTTP(resp, req)
+		return resp
+	}
+
+	// user1 creates list1 with item1, item2
+	if resp := addKey(user1Token, "app", "list1", "item1"); resp.Code != http.StatusCreated {
+		t.Fatalf("addKey list1/item1 status = %d, want 201", resp.Code)
+	}
+	if resp := addKey(user1Token, "app", "list1", "item2"); resp.Code != http.StatusCreated {
+		t.Fatalf("addKey list1/item2 status = %d, want 201", resp.Code)
+	}
+
+	// user1 creates list2 with item2-3, item2-4
+	if resp := addKey(user1Token, "app", "list2", "item2-3"); resp.Code != http.StatusCreated {
+		t.Fatalf("addKey list2/item2-3 status = %d, want 201", resp.Code)
+	}
+	if resp := addKey(user1Token, "app", "list2", "item2-4"); resp.Code != http.StatusCreated {
+		t.Fatalf("addKey list2/item2-4 status = %d, want 201", resp.Code)
+	}
+
+	// user1 authorizes list2 to user2 (read access)
+	if resp := authorize(user1Token, "app", "list2", "user2", true, false); resp.Code != http.StatusOK {
+		t.Fatalf("authorize list2 to user2 status = %d, want 200: %s", resp.Code, resp.Body.String())
+	}
+
+	// user2 creates list3 with item3-1
+	if resp := addKey(user2Token, "app", "list3", "item3-1"); resp.Code != http.StatusCreated {
+		t.Fatalf("addKey list3/item3-1 status = %d, want 201", resp.Code)
+	}
+
+	// user2 calls /keysindatastore --> list3 and list2 should show up
+	resp := getKeys(user2Token, "app")
+	if resp.Code != http.StatusOK {
+		t.Fatalf("GET /keysindatastore status = %d, want 200: %s", resp.Code, resp.Body.String())
+	}
+	var keysBody struct {
+		Datastore string   `json:"datastore"`
+		Keys      []string `json:"keys"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &keysBody); err != nil {
+		t.Fatal(err)
+	}
+	if keysBody.Datastore != "app" {
+		t.Fatalf("datastore = %q, want app", keysBody.Datastore)
+	}
+
+	// user2 should see their own list3 and user1's shared list2 as "user1/list2"
+	expectedKeys := map[string]bool{"list3": true, "user1/list2": true}
+	if len(keysBody.Keys) != 2 {
+		t.Fatalf("expected 2 keys, got %d: %v", len(keysBody.Keys), keysBody.Keys)
+	}
+	for _, k := range keysBody.Keys {
+		if !expectedKeys[k] {
+			t.Fatalf("unexpected key %q, expected: list3, user1/list2", k)
+		}
+	}
+}
+
+func toJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
 func TestAddKeyRejectsUniquenessViaHTTP(t *testing.T) {
 	handler := newTestHandler(t)
 
@@ -1432,6 +1567,10 @@ func (a failingAuthenticator) AddUser(string, string) error {
 	return a.err
 }
 
+func (a failingAuthenticator) ListUsers() []string {
+	return nil
+}
+
 type failingResponseWriter struct {
 	header http.Header
 }
@@ -1477,4 +1616,38 @@ func newTestHandler(t *testing.T) http.Handler {
 	}
 	newTestHandlerSettingsFile = settingsFile
 	return NewHandler(authenticator, "local-admin-token", datastoreService, settingsFile, "", "test-version")
+}
+
+func newTestHandlerWithSQL(t *testing.T) (http.Handler, string) {
+	t.Helper()
+	tempDir := t.TempDir()
+	passwordHash, err := bcrypt.GenerateFromPassword([]byte("secret"), bcrypt.MinCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loginFile := filepath.Join(tempDir, "logins.json")
+	loginData, err := json.Marshal(map[string]map[string]string{
+		"users": {"alice": string(passwordHash)},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(loginFile, loginData, 0600); err != nil {
+		t.Fatal(err)
+	}
+	authenticator, err := auth.NewService(loginFile, filepath.Join(tempDir, "access_tokens"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dbPath := filepath.Join(tempDir, "test.db")
+	datastoreService, err := datastore.NewSQLService(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settingsFile := filepath.Join(tempDir, "settings.json")
+	if err := os.WriteFile(settingsFile, []byte(`{"port":8080,"admin_url":"http://127.0.0.1:9180/apisix/admin","upstream_addr":"","upstream_id":"go-time-upstream","log_requests":false}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	newTestHandlerSettingsFile = settingsFile
+	return NewHandler(authenticator, "local-admin-token", datastoreService, settingsFile, "", "test-version"), dbPath
 }

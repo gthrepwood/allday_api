@@ -31,6 +31,7 @@ type Record struct {
 	Key     string    `json:"key"`
 	Value   string    `json:"value"`
 	AddedAt time.Time `json:"added_at"`
+	Owner   string    `json:"owner"`
 }
 
 type datastoreFile struct {
@@ -58,6 +59,7 @@ type Event struct {
 	Key       string    `json:"key"`
 	Value     string    `json:"value"`
 	ID        string    `json:"id"`
+	Owner     string    `json:"owner,omitempty"`
 	AddedAt   time.Time `json:"added_at"`
 }
 
@@ -125,6 +127,14 @@ func (s *Service) InvalidateCache() {
 	s.cacheMu.Unlock()
 }
 
+func (s *Service) ShareKey(datastore, owner, key, grantee string, read, write bool) error {
+	return nil
+}
+
+func (s *Service) DumpDB() string {
+	return ""
+}
+
 func containsStr(list []string, v string) bool {
 	for _, x := range list {
 		if x == v {
@@ -132,6 +142,16 @@ func containsStr(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+func removeStr(list []string, v string) []string {
+	result := make([]string, 0, len(list))
+	for _, x := range list {
+		if x != v {
+			result = append(result, x)
+		}
+	}
+	return result
 }
 
 // ensureAccessLocked adds loginName to both Read and Write lists if not present (first access).
@@ -260,7 +280,7 @@ func (s *Service) AddKey(datastore, loginName, key, value, id string) (int, erro
 		s.mu.Unlock()
 		return 0, errors.New("datastore, loginName, key, and value are required")
 	}
-	ds, err := 	s.loadCached(datastore)
+	ds, err := s.loadCached(datastore)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return 0, err
 	}
@@ -336,7 +356,7 @@ func (s *Service) SetupDatastore(datastore, loginName string, rules Rules) error
 	if datastore == "" || loginName == "" {
 		return errors.New("datastore and loginName are required")
 	}
-	ds, err := 	s.loadCached(datastore)
+	ds, err := s.loadCached(datastore)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			ds = &datastoreFile{Name: datastore, LoadedAt: time.Now()}
@@ -388,13 +408,101 @@ func (s *Service) UpdateAccess(datastore string, read, write []string) error {
 	return nil
 }
 
+// Authorize grants a user read and/or write access to a datastore, preserving existing access.
+func (s *Service) Authorize(datastore, key, user string, read, write bool) error {
+	if datastore == "" || user == "" {
+		return errors.New("datastore and user are required")
+	}
+	if !read && !write {
+		return errors.New("at least one of read or write must be requested")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ds, err := s.loadCached(datastore)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			ds = &datastoreFile{Name: datastore, LoadedAt: time.Now()}
+			ds.rebuildIndexes()
+			s.cacheMu.Lock()
+			s.cache[datastore] = ds
+			s.cacheMu.Unlock()
+		} else {
+			return err
+		}
+	}
+	if read && !containsStr(ds.Read, user) {
+		ds.Read = append(ds.Read, user)
+	}
+	if write {
+		// Write access implies read access.
+		if !containsStr(ds.Read, user) {
+			ds.Read = append(ds.Read, user)
+		}
+		if !containsStr(ds.Write, user) {
+			ds.Write = append(ds.Write, user)
+		}
+	}
+	s.markPending(ds)
+	if s.logRequests {
+		log.Printf("datastore authorize: datastore=%s key=%s user=%s read=%v write=%v", datastore, key, user, read, write)
+	}
+	return nil
+}
+
+// Deauthorize removes a user's read and write access to a datastore/key.
+func (s *Service) Deauthorize(datastore, key, user string) error {
+	if datastore == "" || user == "" {
+		return errors.New("datastore and user are required")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ds, err := s.loadCached(datastore)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	ds.Read = removeStr(ds.Read, user)
+	ds.Write = removeStr(ds.Write, user)
+	s.markPending(ds)
+	if s.logRequests {
+		log.Printf("datastore deauthorize: datastore=%s key=%s user=%s", datastore, key, user)
+	}
+	return nil
+}
+
+// GetAccess returns the read and write access lists for a datastore.
+func (s *Service) GetAccess(datastore, key, loginName string) ([]string, []string, error) {
+	if datastore == "" || loginName == "" {
+		return nil, nil, errors.New("datastore and loginName are required")
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	ds, err := s.loadCached(datastore)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil, nil
+		}
+		return nil, nil, err
+	}
+	if len(ds.Read) > 0 && !s.checkReadAccessLocked(ds, loginName) {
+		return nil, nil, errors.New("read access denied")
+	}
+	read := make([]string, len(ds.Read))
+	copy(read, ds.Read)
+	write := make([]string, len(ds.Write))
+	copy(write, ds.Write)
+	return read, write, nil
+}
+
 func (s *Service) GetRules(datastore, loginName string) (Rules, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if datastore == "" || loginName == "" {
 		return Rules{}, errors.New("datastore and loginName are required")
 	}
-	ds, err := 	s.loadCached(datastore)
+	ds, err := s.loadCached(datastore)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return Rules{}, nil
@@ -413,7 +521,7 @@ func (s *Service) GetKeys(datastore, loginName string) ([]string, error) {
 	if datastore == "" || loginName == "" {
 		return nil, errors.New("datastore and loginName are required")
 	}
-	ds, err := 	s.loadCached(datastore)
+	ds, err := s.loadCached(datastore)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return []string{}, nil
@@ -505,7 +613,7 @@ func (s *Service) DeleteKey(datastore, loginName, key string) (int, error) {
 		s.mu.Unlock()
 		return 0, errors.New("datastore, loginName, and key are required")
 	}
-	ds, err := 	s.loadCached(datastore)
+	ds, err := s.loadCached(datastore)
 	if err != nil {
 		s.mu.Unlock()
 		if errors.Is(err, os.ErrNotExist) {
@@ -553,7 +661,7 @@ func (s *Service) DeleteID(datastore, loginName, id string) (int, error) {
 		s.mu.Unlock()
 		return 0, errors.New("datastore, loginName, and id are required")
 	}
-	ds, err := 	s.loadCached(datastore)
+	ds, err := s.loadCached(datastore)
 	if err != nil {
 		s.mu.Unlock()
 		if errors.Is(err, os.ErrNotExist) {
@@ -598,13 +706,71 @@ func (s *Service) DeleteID(datastore, loginName, id string) (int, error) {
 	return deleted, nil
 }
 
+func (s *Service) RenameKey(datastore, loginName, oldKey, newKey string) (int, error) {
+	s.mu.Lock()
+	if datastore == "" || loginName == "" || oldKey == "" || newKey == "" {
+		s.mu.Unlock()
+		return 0, errors.New("datastore, loginName, oldKey, and newKey are required")
+	}
+	if oldKey == newKey {
+		s.mu.Unlock()
+		return 0, nil
+	}
+	ds, err := s.loadCached(datastore)
+	if err != nil {
+		s.mu.Unlock()
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, nil
+		}
+		return 0, err
+	}
+	if !s.checkWriteAccessLocked(ds, loginName) {
+		s.mu.Unlock()
+		return 0, errors.New("write access denied")
+	}
+	// Check if new key already exists for this user
+	for _, r := range ds.Records {
+		if r.Key == newKey && r.Owner == loginName {
+			s.mu.Unlock()
+			return 0, errors.New("new key already exists")
+		}
+	}
+	updated := 0
+	for i := range ds.Records {
+		if ds.Records[i].Key == oldKey && ds.Records[i].Owner == loginName {
+			ds.Records[i].Key = newKey
+			ds.Records[i].AddedAt = time.Now().UTC()
+			updated++
+		}
+	}
+	if updated == 0 {
+		s.mu.Unlock()
+		return 0, nil
+	}
+	// Rebuild keyCount since we only renamed some records
+	ds.rebuildIndexes()
+	s.markPending(ds)
+	event := Event{
+		Action:    "rename",
+		Datastore: datastore,
+		Key:       newKey,
+		Owner:     loginName,
+	}
+	s.mu.Unlock()
+	s.publish(event)
+	if s.logRequests {
+		log.Printf("datastore rename: datastore=%s oldKey=%s newKey=%s updated=%d", datastore, oldKey, newKey, updated)
+	}
+	return updated, nil
+}
+
 func (s *Service) UpdateKey(datastore, loginName, key, value string) (int, error) {
 	s.mu.Lock()
 	if datastore == "" || loginName == "" || key == "" || value == "" {
 		s.mu.Unlock()
 		return 0, errors.New("datastore, loginName, key, and value are required")
 	}
-	ds, err := 	s.loadCached(datastore)
+	ds, err := s.loadCached(datastore)
 	if err != nil {
 		s.mu.Unlock()
 		if errors.Is(err, os.ErrNotExist) {
@@ -708,7 +874,7 @@ func (s *Service) GetDatastore(datastore, loginName string) ([]Record, error) {
 }
 
 func (s *Service) loadWithIDsLocked(datastore string) (*datastoreFile, error) {
-	ds, err := 	s.loadCached(datastore)
+	ds, err := s.loadCached(datastore)
 	if err != nil {
 		return nil, err
 	}

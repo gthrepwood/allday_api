@@ -31,6 +31,7 @@ type Authenticator interface {
 	LoginWithGoogle(ctx context.Context, idToken, googleClientID string) (string, error)
 	WhoAmI(token string) (string, error)
 	AddUser(loginName, password string) error
+	ListUsers() []string
 }
 
 type Datastore interface {
@@ -44,6 +45,7 @@ type Datastore interface {
 	GetRules(datastore, loginName string) (datastore.Rules, error)
 	GetKeys(datastore, loginName string) ([]string, error)
 	UpdateAccess(datastore string, read, write []string) error
+	Authorize(datastore, key, user string, read, write bool) error
 	Subscribe() chan datastore.Event
 	Unsubscribe(ch chan datastore.Event)
 	SetLogRequests(enabled bool)
@@ -51,6 +53,11 @@ type Datastore interface {
 	SetLogResponse(enabled bool)
 	IsLogResponse() bool
 	InvalidateCache()
+	DumpDB() string
+	ShareKey(datastore, owner, key, grantee string, read, write bool) error
+	Deauthorize(datastore, key, user string) error
+	GetAccess(datastore, key, loginName string) ([]string, []string, error)
+	RenameKey(datastore, loginName, oldKey, newKey string) (int, error)
 }
 
 func NewHandler(authenticator Authenticator, adminToken string, store Datastore, settingsFile string, webURL string, version string) http.Handler {
@@ -92,6 +99,24 @@ func NewHandler(authenticator Authenticator, adminToken string, store Datastore,
 			LoginName string `json:"loginname"`
 		}{LoginName: loginName})
 	})
+	mux.HandleFunc("/users", func(w http.ResponseWriter, r *http.Request) {
+		if !requireGET(w, r) {
+			return
+		}
+		handleUsers(w, r, authenticator)
+	})
+	mux.HandleFunc("POST /authorize", func(w http.ResponseWriter, r *http.Request) {
+		if !requireMethod(w, r, http.MethodPost) {
+			return
+		}
+		handleAuthorize(w, r, authenticator, store)
+	})
+	mux.HandleFunc("DELETE /authorize", func(w http.ResponseWriter, r *http.Request) {
+		if !requireMethod(w, r, http.MethodDelete) {
+			return
+		}
+		handleDeauthorize(w, r, authenticator, store)
+	})
 	mux.HandleFunc("/openapi.json", func(w http.ResponseWriter, r *http.Request) {
 		if !requireGET(w, r) {
 			return
@@ -124,6 +149,13 @@ func NewHandler(authenticator Authenticator, adminToken string, store Datastore,
 		}
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_, _ = w.Write(data)
+	})
+	mux.HandleFunc("/db", func(w http.ResponseWriter, r *http.Request) {
+		if !requireGET(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, store.DumpDB())
 	})
 	mux.HandleFunc("/addkey", func(w http.ResponseWriter, r *http.Request) {
 		if !requireMethod(w, r, http.MethodPost) {
@@ -173,6 +205,12 @@ func NewHandler(authenticator Authenticator, adminToken string, store Datastore,
 		}
 		handleKeysInDatastore(w, r, authenticator, store)
 	})
+	mux.HandleFunc("POST /rename", func(w http.ResponseWriter, r *http.Request) {
+		if !requireMethod(w, r, http.MethodPost) {
+			return
+		}
+		handleRenameKey(w, r, authenticator, store)
+	})
 	mux.HandleFunc("GET /getdatastorews", func(w http.ResponseWriter, r *http.Request) {
 		handleDatastoreWS(w, r, authenticator, store)
 	})
@@ -194,6 +232,12 @@ func NewHandler(authenticator Authenticator, adminToken string, store Datastore,
 		}
 		handleUpdateAccess(w, r, settingsFile, adminToken, store)
 	})
+	mux.HandleFunc("GET /datastore/access", func(w http.ResponseWriter, r *http.Request) {
+		if !requireMethod(w, r, http.MethodGet) {
+			return
+		}
+		handleGetAccess(w, r, authenticator, store)
+	})
 
 	return withRequestLogging(mux, store)
 }
@@ -206,11 +250,11 @@ func withRequestLogging(next http.Handler, store Datastore) http.Handler {
 		}
 		body := ""
 		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
-			b, _ := io.ReadAll(io.LimitReader(r.Body, 256))
+			b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 			body = string(b)
 			r.Body = io.NopCloser(bytes.NewReader(b))
 		}
-		rw := &responseLogger{ResponseWriter: w, captureBody: store.IsLogResponse()}
+		rw := &responseLogger{ResponseWriter: w, captureBody: store.IsLogResponse() && r.URL.Path != "/getdefaults"}
 		next.ServeHTTP(rw, r)
 		resp := ""
 		if rw.captureBody {
@@ -640,6 +684,55 @@ func handleKeysInDatastore(w http.ResponseWriter, r *http.Request, authenticator
 	}{Datastore: datastoreName, Keys: keys})
 }
 
+func handleRenameKey(w http.ResponseWriter, r *http.Request, authenticator Authenticator, store Datastore) {
+	loginName, ok := authenticatedUser(w, r, authenticator)
+	if !ok {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	var request struct {
+		Datastore string `json:"datastore"`
+		OldKey    string `json:"old_key"`
+		NewKey    string `json:"new_key"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		http.Error(w, "invalid JSON request", http.StatusBadRequest)
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
+		return
+	}
+	if request.Datastore == "" || request.OldKey == "" || request.NewKey == "" {
+		http.Error(w, "datastore, old_key, and new_key are required", http.StatusBadRequest)
+		return
+	}
+
+	updated, err := store.RenameKey(request.Datastore, loginName, request.OldKey, request.NewKey)
+	if err != nil {
+		switch err.Error() {
+		case "new key already exists":
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		case "write access denied":
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		default:
+			log.Printf("rename key: %v", err)
+			http.Error(w, "could not rename key", http.StatusInternalServerError)
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Updated int `json:"updated"`
+	}{Updated: updated})
+}
+
 func handleGetSettings(w http.ResponseWriter, r *http.Request, authenticator Authenticator, settingsFile string) {
 	if _, ok := authenticatedUser(w, r, authenticator); !ok {
 		return
@@ -663,14 +756,14 @@ func handlePostSettings(w http.ResponseWriter, r *http.Request, settingsFile str
 	decoder.DisallowUnknownFields()
 
 	var updates struct {
-		Port            *int    `json:"port"`
-		AdminURL        *string `json:"admin_url"`
-		UpstreamAddr    *string `json:"upstream_addr"`
-		UpstreamID      *string `json:"upstream_id"`
-		LogRequests     *bool   `json:"log_requests"`
-		LogResponse     *bool   `json:"log_response"`
-		Web             *string `json:"web"`
-		GoogleClientID  *string `json:"google_client_id"`
+		Port           *int    `json:"port"`
+		AdminURL       *string `json:"admin_url"`
+		UpstreamAddr   *string `json:"upstream_addr"`
+		UpstreamID     *string `json:"upstream_id"`
+		LogRequests    *bool   `json:"log_requests"`
+		LogResponse    *bool   `json:"log_response"`
+		Web            *string `json:"web"`
+		GoogleClientID *string `json:"google_client_id"`
 	}
 	if err := decoder.Decode(&updates); err != nil {
 		http.Error(w, "invalid JSON request", http.StatusBadRequest)
@@ -790,10 +883,10 @@ func handleUpdateAccess(w http.ResponseWriter, r *http.Request, settingsFile str
 	decoder.DisallowUnknownFields()
 
 	var request struct {
-		Token  string   `json:"token"`
-		Datastore string  `json:"datastore"`
-		Read   []string `json:"read"`
-		Write  []string `json:"write"`
+		Token     string   `json:"token"`
+		Datastore string   `json:"datastore"`
+		Read      []string `json:"read"`
+		Write     []string `json:"write"`
 	}
 	if err := decoder.Decode(&request); err != nil {
 		http.Error(w, "invalid JSON request", http.StatusBadRequest)
@@ -825,6 +918,155 @@ func handleUpdateAccess(w http.ResponseWriter, r *http.Request, settingsFile str
 	}{Datastore: request.Datastore, Read: request.Read, Write: request.Write})
 }
 
+func handleGetAccess(w http.ResponseWriter, r *http.Request, authenticator Authenticator, store Datastore) {
+	loginName, ok := authenticatedUser(w, r, authenticator)
+	if !ok {
+		return
+	}
+	datastore := strings.TrimSpace(r.URL.Query().Get("datastore"))
+	key := strings.TrimSpace(r.URL.Query().Get("key"))
+	if datastore == "" {
+		http.Error(w, "datastore query parameter is required", http.StatusBadRequest)
+		return
+	}
+	read, write, err := store.GetAccess(datastore, key, loginName)
+	if err != nil {
+		log.Printf("get access: %v", err)
+		http.Error(w, "could not get access", http.StatusInternalServerError)
+		return
+	}
+	if read == nil {
+		read = []string{}
+	}
+	if write == nil {
+		write = []string{}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Datastore string   `json:"datastore"`
+		Read      []string `json:"read"`
+		Write     []string `json:"write"`
+	}{Datastore: datastore, Read: read, Write: write})
+}
+
+func handleUsers(w http.ResponseWriter, r *http.Request, authenticator Authenticator) {
+	if _, ok := authenticatedUser(w, r, authenticator); !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Users []string `json:"users"`
+	}{Users: authenticator.ListUsers()})
+}
+
+func handleAuthorize(w http.ResponseWriter, r *http.Request, authenticator Authenticator, store Datastore) {
+	if _, ok := authenticatedUser(w, r, authenticator); !ok {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	var request struct {
+		Datastore string `json:"datastore"`
+		List      string `json:"list"`
+		Key       string `json:"key"`
+		User      string `json:"user"`
+		Read      bool   `json:"read"`
+		Write     bool   `json:"write"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		http.Error(w, "invalid JSON request", http.StatusBadRequest)
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
+		return
+	}
+
+	datastoreName := strings.TrimSpace(request.Datastore)
+	if datastoreName == "" {
+		datastoreName = strings.TrimSpace(request.List)
+	}
+	key := strings.TrimSpace(request.Key)
+	user := strings.TrimSpace(request.User)
+	if datastoreName == "" || user == "" {
+		http.Error(w, "datastore and user are required", http.StatusBadRequest)
+		return
+	}
+	if !request.Read && !request.Write {
+		http.Error(w, "at least one of read or write must be requested", http.StatusBadRequest)
+		return
+	}
+
+	if err := store.Authorize(datastoreName, key, user, request.Read, request.Write); err != nil {
+		log.Printf("authorize: %v", err)
+		http.Error(w, "could not authorize user", http.StatusInternalServerError)
+		return
+	}
+	if key != "" {
+		loginName, _ := authenticatedUser(w, r, authenticator)
+		if err := store.ShareKey(datastoreName, loginName, key, user, request.Read, request.Write); err != nil {
+			log.Printf("share key: %v", err)
+		}
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Datastore string `json:"datastore"`
+		Key       string `json:"key"`
+		User      string `json:"user"`
+		Read      bool   `json:"read"`
+		Write     bool   `json:"write"`
+	}{Datastore: datastoreName, Key: key, User: user, Read: request.Read, Write: request.Write})
+}
+
+func handleDeauthorize(w http.ResponseWriter, r *http.Request, authenticator Authenticator, store Datastore) {
+	if _, ok := authenticatedUser(w, r, authenticator); !ok {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+
+	var request struct {
+		Datastore string `json:"datastore"`
+		List      string `json:"list"`
+		Key       string `json:"key"`
+		User      string `json:"user"`
+	}
+	if err := decoder.Decode(&request); err != nil {
+		http.Error(w, "invalid JSON request", http.StatusBadRequest)
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
+		return
+	}
+
+	datastoreName := strings.TrimSpace(request.Datastore)
+	if datastoreName == "" {
+		datastoreName = strings.TrimSpace(request.List)
+	}
+	key := strings.TrimSpace(request.Key)
+	user := strings.TrimSpace(request.User)
+	if datastoreName == "" || user == "" {
+		http.Error(w, "datastore and user are required", http.StatusBadRequest)
+		return
+	}
+
+	if err := store.Deauthorize(datastoreName, key, user); err != nil {
+		log.Printf("deauthorize: %v", err)
+		http.Error(w, "could not deauthorize user", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Datastore string `json:"datastore"`
+		Key       string `json:"key"`
+		User      string `json:"user"`
+	}{Datastore: datastoreName, Key: key, User: user})
+}
+
 var wsUpgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
 		return true
@@ -847,7 +1089,8 @@ func handleDatastoreWS(w http.ResponseWriter, r *http.Request, authenticator Aut
 		http.Error(w, "authorization required", http.StatusUnauthorized)
 		return
 	}
-	if _, err := authenticator.WhoAmI(token); err != nil {
+	loginName, err := authenticator.WhoAmI(token)
+	if err != nil {
 		if errors.Is(err, auth.ErrInvalidToken) {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
@@ -873,6 +1116,19 @@ func handleDatastoreWS(w http.ResponseWriter, r *http.Request, authenticator Aut
 			if !ok {
 				return
 			}
+			if event.Owner != "" && event.Owner != loginName {
+				read, _, _ := store.GetAccess(event.Datastore, event.Key, loginName)
+				allowed := false
+				for _, u := range read {
+					if u == loginName {
+						allowed = true
+						break
+					}
+				}
+				if !allowed {
+					continue
+				}
+			}
 			if err := conn.WriteJSON(event); err != nil {
 				log.Printf("websocket write: %v", err)
 				return
@@ -893,21 +1149,25 @@ func handleLogin(w http.ResponseWriter, r *http.Request, authenticator Authentic
 		Password  string `json:"password"`
 	}
 	if err := decoder.Decode(&request); err != nil {
+		log.Printf("login: invalid JSON request: %v", err)
 		http.Error(w, "invalid JSON request", http.StatusBadRequest)
 		return
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
+		log.Printf("login: request must contain one JSON object: %v", err)
 		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
 		return
 	}
 	if strings.TrimSpace(request.LoginName) == "" || request.Password == "" {
+		log.Printf("login: loginname and password are required")
 		http.Error(w, "loginname and password are required", http.StatusBadRequest)
 		return
 	}
 
 	token, err := authenticator.Login(request.LoginName, request.Password)
 	if errors.Is(err, auth.ErrInvalidCredentials) {
+		log.Printf("login failed: invalid credentials for %q", request.LoginName)
 		writeUnauthorized(w)
 		return
 	}
@@ -935,15 +1195,18 @@ func handleLoginWithGoogle(w http.ResponseWriter, r *http.Request, authenticator
 		IDToken string `json:"id_token"`
 	}
 	if err := decoder.Decode(&request); err != nil {
+		log.Printf("login with google: invalid JSON request: %v", err)
 		http.Error(w, "invalid JSON request", http.StatusBadRequest)
 		return
 	}
 	var trailing any
 	if err := decoder.Decode(&trailing); err != io.EOF {
+		log.Printf("login with google: request must contain one JSON object: %v", err)
 		http.Error(w, "request must contain one JSON object", http.StatusBadRequest)
 		return
 	}
 	if request.IDToken == "" {
+		log.Printf("login with google: id_token is required")
 		http.Error(w, "id_token is required", http.StatusBadRequest)
 		return
 	}
@@ -959,6 +1222,7 @@ func handleLoginWithGoogle(w http.ResponseWriter, r *http.Request, authenticator
 
 	token, err := authenticator.LoginWithGoogle(r.Context(), request.IDToken, googleClientID)
 	if errors.Is(err, auth.ErrInvalidGoogleToken) {
+		log.Printf("login with google failed: invalid token: %v", err)
 		writeUnauthorized(w)
 		return
 	}

@@ -21,6 +21,7 @@ type config struct {
 	loginFile    string
 	tokenDir     string
 	datastoreDir string
+	datastoreDB  string
 	logRequests  bool
 	logResponse  bool
 	settingsFile string
@@ -55,7 +56,8 @@ func loadConfig() (config, error) {
 		upstreamID:   envOrDefault("APISIX_UPSTREAM_ID", settings.UpstreamID),
 		loginFile:    "./data/logins.json",
 		tokenDir:     "./data/runtime/access_tokens",
-		datastoreDir: "./data/runtime/datastores",
+		datastoreDir: envOrDefault("DATASTORE_DIR", "./data/runtime/datastores"),
+		datastoreDB:  envOrDefault("DATASTORE_DB", "./data/runtime/datastore.db"),
 		logRequests:  envOrDefaultBool("APISIX_DATASTORE_LOG_REQUESTS", settings.LogRequests),
 		logResponse:  envOrDefaultBool("APISIX_DATASTORE_LOG_RESPONSE", settings.LogResponse),
 		settingsFile: settingsFile,

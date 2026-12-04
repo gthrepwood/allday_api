@@ -177,7 +177,7 @@ log in first and run the repository script:
 
 ```sh
 docker login
-./push-docker.sh
+./docker-push.sh
 ```
 
 Compose uses the published `v1.0.1` tag. Update the image tag in
@@ -185,7 +185,7 @@ Compose uses the published `v1.0.1` tag. Update the image tag in
 the patch version in `VERSION` after a successful push and also publishes the
 `latest` tag.
 For example, with `VERSION` set to `1.0.1`, running
-`./push-docker.sh` pushes
+`./docker-push.sh` pushes
 `docker.io/gthrepwood/api_collection:v1.0.2` and updates `VERSION` to
 `1.0.2`.
 

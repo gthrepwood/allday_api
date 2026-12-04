@@ -1,0 +1,9 @@
+{
+  "datastore": "test-datastore",
+  "rules": {
+    "key_unique": false,
+    "value_unique": false,
+    "key_value_unique": false
+  },
+  "records": []
+}

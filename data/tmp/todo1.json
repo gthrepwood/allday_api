@@ -1,0 +1,34 @@
+{
+  "datastore": "todo",
+  "rules": {
+    "key_unique": false,
+    "value_unique": false,
+    "key_value_unique": true
+  },
+  "records": [
+    {
+      "id": "4cd96b1a-17c1-414b-acc1-de7372ae67c2",
+      "key": "list",
+      "value": "{\"text\":\"Watering houseplants\",\"done\":false,\"notes\":\"\",\"emoji\":\"\",\"color\":0}",
+      "added_at": "2026-11-28T17:57:15.426986456Z"
+    },
+    {
+      "id": "fXqQB-rNZTxKr2fqVoq7UQ",
+      "key": "list",
+      "value": "{\"text\":\"ajto\",\"done\":false,\"notes\":\"\",\"emoji\":\"\",\"color\":0}",
+      "added_at": "2026-11-29T13:52:01.647872022Z"
+    },
+    {
+      "id": "9gHVFl5crl5fHQKP3OpA3A",
+      "key": "list",
+      "value": "{\"text\":\"a2\",\"done\":false,\"notes\":\"chfhjrg\",\"emoji\":\"\",\"color\":0}",
+      "added_at": "2026-11-29T14:17:10.643287096Z"
+    }
+  ],
+  "read": [
+    "crown"
+  ],
+  "write": [
+    "crown"
+  ]
+}

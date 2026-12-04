@@ -132,6 +132,14 @@ const openAPISpec = `{
         }
       }
     },
+    "/db": {
+      "get": {
+        "summary": "Dump all records and authorizations (no auth)",
+        "responses": {
+          "200": { "description": "Plain-text table of records and access grants" }
+        }
+      }
+    },
     "/addkey": {
       "post": {
         "summary": "Add a key/value pair to a datastore",

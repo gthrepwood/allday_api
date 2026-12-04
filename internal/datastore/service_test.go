@@ -14,7 +14,7 @@ func TestAddKeyStoresAndCounts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	count, err := 	s.AddKey("app", "testuser", "color", "blue", "")
+	count, err := s.AddKey("app", "testuser", "color", "blue", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +22,7 @@ func TestAddKeyStoresAndCounts(t *testing.T) {
 		t.Fatalf("first add count = %d, want 1", count)
 	}
 
-	count, err = 	s.AddKey("app", "testuser", "color", "red", "")
+	count, err = s.AddKey("app", "testuser", "color", "red", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,7 +30,7 @@ func TestAddKeyStoresAndCounts(t *testing.T) {
 		t.Fatalf("second add count = %d, want 2", count)
 	}
 
-	other, err := 	s.AddKey("app", "testuser", "name", "app", "")
+	other, err := s.AddKey("app", "testuser", "name", "app", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,9 +63,9 @@ func TestDeleteKeyRemovesMatches(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = 	s.AddKey("app", "testuser", "color", "blue", "")
-	_, _ = 	s.AddKey("app", "testuser", "color", "red", "")
-	_, _ = 	s.AddKey("app", "testuser", "name", "app", "")
+	_, _ = s.AddKey("app", "testuser", "color", "blue", "")
+	_, _ = s.AddKey("app", "testuser", "color", "red", "")
+	_, _ = s.AddKey("app", "testuser", "name", "app", "")
 
 	deleted, err := s.DeleteKey("app", "testuser", "color")
 	if err != nil {
@@ -132,8 +132,8 @@ func TestUpdateKeyChangesValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = 	s.AddKey("app", "testuser", "color", "blue", "")
-	_, _ = 	s.AddKey("app", "testuser", "name", "app", "")
+	_, _ = s.AddKey("app", "testuser", "color", "blue", "")
+	_, _ = s.AddKey("app", "testuser", "name", "app", "")
 
 	updated, err := s.UpdateKey("app", "testuser", "color", "green")
 	if err != nil {
@@ -181,8 +181,8 @@ func TestGetDatastore(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, _ = 	s.AddKey("app", "testuser", "color", "blue", "")
-	_, _ = 	s.AddKey("app", "testuser", "name", "app", "")
+	_, _ = s.AddKey("app", "testuser", "color", "blue", "")
+	_, _ = s.AddKey("app", "testuser", "name", "app", "")
 	_, _ = s.AddKey("other", "testuser", "color", "green", "")
 
 	records, err := s.GetDatastore("app", "testuser")
@@ -227,11 +227,11 @@ func TestAddKeyGeneratesUniqueIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = 	s.AddKey("app", "testuser", "color", "blue", "")
+	_, err = s.AddKey("app", "testuser", "color", "blue", "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = 	s.AddKey("app", "testuser", "color", "red", "")
+	_, err = s.AddKey("app", "testuser", "color", "red", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -260,7 +260,7 @@ func TestGetKeyReturnsAddedAt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = 	s.AddKey("app", "testuser", "color", "blue", "")
+	_, err = s.AddKey("app", "testuser", "color", "blue", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,9 +379,9 @@ func TestGetKeysReturnsUniqueKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, _ = 	s.AddKey("app", "testuser", "color", "blue", "")
-	_, _ = 	s.AddKey("app", "testuser", "color", "red", "")
-	_, _ = 	s.AddKey("app", "testuser", "name", "app", "")
+	_, _ = s.AddKey("app", "testuser", "color", "blue", "")
+	_, _ = s.AddKey("app", "testuser", "color", "red", "")
+	_, _ = s.AddKey("app", "testuser", "name", "app", "")
 	_, _ = s.AddKey("other", "testuser", "color", "green", "")
 
 	keys, err := s.GetKeys("app", "testuser")
@@ -461,10 +461,10 @@ func TestAddKeyRejectsDuplicateKey(t *testing.T) {
 	if err := s.SetupDatastore("app", "testuser", Rules{KeyUnique: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := 	s.AddKey("app", "testuser", "color", "blue", ""); err != nil {
+	if _, err := s.AddKey("app", "testuser", "color", "blue", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := 	s.AddKey("app", "testuser", "color", "red", ""); err != ErrKeyAlreadyExists {
+	if _, err := s.AddKey("app", "testuser", "color", "red", ""); err != ErrKeyAlreadyExists {
 		t.Fatalf("expected ErrKeyAlreadyExists, got %v", err)
 	}
 }
@@ -478,7 +478,7 @@ func TestAddKeyRejectsDuplicateValue(t *testing.T) {
 	if err := s.SetupDatastore("app", "testuser", Rules{ValueUnique: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := 	s.AddKey("app", "testuser", "color", "blue", ""); err != nil {
+	if _, err := s.AddKey("app", "testuser", "color", "blue", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.AddKey("app", "testuser", "name", "blue", ""); err != ErrValueAlreadyExists {
@@ -495,10 +495,10 @@ func TestAddKeyRejectsDuplicateKeyValue(t *testing.T) {
 	if err := s.SetupDatastore("app", "testuser", Rules{KeyValueUnique: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := 	s.AddKey("app", "testuser", "color", "blue", ""); err != nil {
+	if _, err := s.AddKey("app", "testuser", "color", "blue", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := 	s.AddKey("app", "testuser", "color", "blue", ""); err != ErrKeyValueAlreadyExists {
+	if _, err := s.AddKey("app", "testuser", "color", "blue", ""); err != ErrKeyValueAlreadyExists {
 		t.Fatalf("expected ErrKeyValueAlreadyExists, got %v", err)
 	}
 }
@@ -509,10 +509,10 @@ func TestAddKeyAllowsWhenRulesNotSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := 	s.AddKey("app", "testuser", "color", "blue", ""); err != nil {
+	if _, err := s.AddKey("app", "testuser", "color", "blue", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := 	s.AddKey("app", "testuser", "color", "red", ""); err != nil {
+	if _, err := s.AddKey("app", "testuser", "color", "red", ""); err != nil {
 		t.Fatalf("expected no error without uniqueness rules, got %v", err)
 	}
 }

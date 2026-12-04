@@ -17,6 +17,8 @@ import (
 	"api_collection/internal/auth"
 	"api_collection/internal/datastore"
 	"api_collection/internal/httpapi"
+	"os/signal"
+	"syscall"
 )
 
 var (
@@ -35,17 +37,19 @@ func readVersion() string {
 
 func main() {
 	log.Printf("Starting api-collection version %s (commit: %s, built: %s)", version, commit, buildDate)
-	if err := run(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run() error {
+func run(ctx context.Context) error {
 	cfg, err := loadConfig()
 	if err != nil {
 		return err
 	}
-	return runWithConfig(context.Background(), cfg)
+	return runWithConfig(ctx, cfg)
 }
 
 func runWithConfig(ctx context.Context, cfg config) error {
@@ -54,7 +58,7 @@ func runWithConfig(ctx context.Context, cfg config) error {
 		return err
 	}
 
-	datastoreService, err := datastore.NewService(cfg.datastoreDir)
+	datastoreService, err := datastore.NewSQLService(cfg.datastoreDB)
 	if err != nil {
 		return err
 	}
@@ -107,9 +111,11 @@ func runWithConfig(ctx context.Context, cfg config) error {
 		}
 		return fmt.Errorf("serve HTTP: %w", err)
 	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
 		datastoreService.Flush()
-		if err := server.Close(); err != nil {
-			return fmt.Errorf("close HTTP server: %w", err)
+		if err := server.Shutdown(shutdownCtx); err != nil {
+			return fmt.Errorf("shutdown HTTP server: %w", err)
 		}
 		return nil
 	}

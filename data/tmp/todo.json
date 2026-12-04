@@ -1,0 +1,30 @@
+{
+  "datastore": "todo",
+  "rules": {
+    "key_unique": false,
+    "value_unique": false,
+    "key_value_unique": false
+  },
+  "records": [
+    {
+      "id": "d3e5755d-6114-48fc-89b8-29537d16dcd4",
+      "key": "list",
+      "value": "{\"text\":\"ffc\",\"done\":true,\"notes\":\"\",\"emoji\":\"\",\"color\":0}",
+      "added_at": "2026-12-03T14:49:41.179805556Z"
+    },
+    {
+      "id": "d8e09ee0-8f91-452c-ab0f-74fefbe48df0",
+      "key": "list",
+      "value": "{\"text\":\"ddf\",\"done\":true,\"notes\":\"\",\"emoji\":\"\",\"color\":0}",
+      "added_at": "2026-12-03T15:11:12.710373818Z"
+    }
+  ],
+  "read": [
+    "gthrepwood@gmail.com",
+    "crown"
+  ],
+  "write": [
+    "gthrepwood@gmail.com",
+    "crown"
+  ]
+}
