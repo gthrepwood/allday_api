@@ -273,7 +273,7 @@ Use `-benchtime=<duration|Nx>` to control how long each benchmark runs and
 
 On startup, it creates the shared APISIX upstream `go-time-upstream` for the
 detected local address (or `APISIX_UPSTREAM_ADDR` if configured), then registers
-`/login`, `/newuser`, `/time`, `/whoami`, `/addkey`, `/delete`, `/update`, `/get`,
+`/login`, `/newuser`, `/time`, `/mysetup`, `/whoami`, `/addkey`, `/delete`, `/update`, `/get`,
 `/getdefaults`, `/docs`, and `/openapi.json` using that upstream ID. It serves them on port
 8080. The defaults use APISIX at `192.168.100.227:9180`, with route ID `time` for `/time` and
 `go-time-docs`, `go-time-openapi`, `go-time-login`, `go-time-whoami`,

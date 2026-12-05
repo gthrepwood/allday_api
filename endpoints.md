@@ -3,6 +3,7 @@
 | Method | Path | Input | Output |
 |---|---|---|---|
 | GET | /time | none | RFC3339 UTC time |
+| GET | /mysetup | none | PNG QR code of server settings |
 | POST | /login | {loginname,password} | {AccesToken,Version} |
 | POST | /login/google | {id_token} | {AccesToken,Version} |
 | POST | /newuser | {token,username,password} | {username} |

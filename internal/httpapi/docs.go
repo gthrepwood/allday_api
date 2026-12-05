@@ -106,6 +106,22 @@ const openAPISpec = `{
         }
       }
     },
+    "/mysetup": {
+      "get": {
+        "summary": "Get server settings QR code",
+        "responses": {
+          "200": {
+            "description": "PNG QR code of server settings",
+            "content": {
+              "image/png": {
+                "schema": { "type": "string", "format": "binary" }
+              }
+            }
+          },
+          "405": { "description": "Method not allowed" }
+        }
+      }
+    },
     "/whoami": {
       "get": {
         "summary": "Get the logged-in username",

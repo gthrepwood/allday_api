@@ -24,6 +24,7 @@ import (
 	"api_collection/internal/datastore"
 
 	"github.com/gorilla/websocket"
+	"github.com/skip2/go-qrcode"
 )
 
 type Authenticator interface {
@@ -62,6 +63,39 @@ type Datastore interface {
 
 func NewHandler(authenticator Authenticator, adminToken string, store Datastore, settingsFile string, webURL string, googleClientID string, version string) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/mysetup", func(w http.ResponseWriter, r *http.Request) {
+		if !requireGET(w, r) {
+			return
+		}
+		host := r.Host
+		if host == "" {
+			host = r.URL.Host
+		}
+		wsURL := "ws://" + host
+		payload := map[string]any{
+			"wsUrl":         wsURL,
+			"loginName":     "",
+			"password":      "",
+			"list":          "list",
+			"showCompleted": false,
+			"sortOrder":     "ADDED_AT",
+			"theme":         "SYSTEM",
+			"colorTheme":    "PURPLE",
+			"locale":        "DEVICE_DEFAULT",
+		}
+		b, err := json.Marshal(payload)
+		if err != nil {
+			http.Error(w, "could not encode settings", http.StatusInternalServerError)
+			return
+		}
+		png, err := qrcode.Encode(string(b), qrcode.Medium, 256)
+		if err != nil {
+			http.Error(w, "could not generate qr", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(png)
+	})
 	mux.HandleFunc("/time", func(w http.ResponseWriter, r *http.Request) {
 		if !requireGET(w, r) {
 			return
@@ -215,7 +249,7 @@ func NewHandler(authenticator Authenticator, adminToken string, store Datastore,
 		handleDatastoreWS(w, r, authenticator, store)
 	})
 	mux.HandleFunc("GET /settings", func(w http.ResponseWriter, r *http.Request) {
-		handleGetSettings(w, r, authenticator, settingsFile)
+		handleGetSettings(w, r, authenticator, settingsFile, googleClientID)
 	})
 	mux.HandleFunc("POST /settings", func(w http.ResponseWriter, r *http.Request) {
 		handlePostSettings(w, r, settingsFile, authenticator, store)
@@ -733,7 +767,7 @@ func handleRenameKey(w http.ResponseWriter, r *http.Request, authenticator Authe
 	}{Updated: updated})
 }
 
-func handleGetSettings(w http.ResponseWriter, r *http.Request, authenticator Authenticator, settingsFile string) {
+func handleGetSettings(w http.ResponseWriter, r *http.Request, authenticator Authenticator, settingsFile string, googleClientID string) {
 	if _, ok := authenticatedUser(w, r, authenticator); !ok {
 		return
 	}
@@ -742,6 +776,12 @@ func handleGetSettings(w http.ResponseWriter, r *http.Request, authenticator Aut
 		log.Printf("read settings: %v", err)
 		http.Error(w, "could not read settings", http.StatusInternalServerError)
 		return
+	}
+	// The effective Google client ID comes from config (env override), which may differ
+	// from the value stored in the settings file. Serve the effective value so clients
+	// (e.g. Android) receive the same ID the server verifies tokens against.
+	if googleClientID != "" {
+		settings["google_client_id"] = googleClientID
 	}
 	writeJSON(w, http.StatusOK, settings)
 }
