@@ -60,7 +60,7 @@ type Datastore interface {
 	RenameKey(datastore, loginName, oldKey, newKey string) (int, error)
 }
 
-func NewHandler(authenticator Authenticator, adminToken string, store Datastore, settingsFile string, webURL string, version string) http.Handler {
+func NewHandler(authenticator Authenticator, adminToken string, store Datastore, settingsFile string, webURL string, googleClientID string, version string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/time", func(w http.ResponseWriter, r *http.Request) {
 		if !requireGET(w, r) {
@@ -79,7 +79,7 @@ func NewHandler(authenticator Authenticator, adminToken string, store Datastore,
 		if !requireMethod(w, r, http.MethodPost) {
 			return
 		}
-		handleLoginWithGoogle(w, r, authenticator, version, settingsFile)
+		handleLoginWithGoogle(w, r, authenticator, version, googleClientID)
 	})
 	mux.HandleFunc("/newuser", func(w http.ResponseWriter, r *http.Request) {
 		if !requireMethod(w, r, http.MethodPost) {
@@ -1186,7 +1186,7 @@ func handleLogin(w http.ResponseWriter, r *http.Request, authenticator Authentic
 	}{AccessToken: token, Version: version})
 }
 
-func handleLoginWithGoogle(w http.ResponseWriter, r *http.Request, authenticator Authenticator, version string, settingsFile string) {
+func handleLoginWithGoogle(w http.ResponseWriter, r *http.Request, authenticator Authenticator, version string, googleClientID string) {
 	r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 	decoder := json.NewDecoder(r.Body)
 	decoder.DisallowUnknownFields()
@@ -1210,15 +1210,6 @@ func handleLoginWithGoogle(w http.ResponseWriter, r *http.Request, authenticator
 		http.Error(w, "id_token is required", http.StatusBadRequest)
 		return
 	}
-
-	// Get Google Client ID from settings
-	settings, err := readSettingsCached(settingsFile)
-	if err != nil {
-		log.Printf("read settings for google client ID: %v", err)
-		http.Error(w, "could not read settings", http.StatusInternalServerError)
-		return
-	}
-	googleClientID, _ := settings["google_client_id"].(string)
 
 	token, err := authenticator.LoginWithGoogle(r.Context(), request.IDToken, googleClientID)
 	if errors.Is(err, auth.ErrInvalidGoogleToken) {

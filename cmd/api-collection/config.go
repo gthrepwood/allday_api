@@ -12,21 +12,22 @@ import (
 )
 
 type config struct {
-	listenAddr   string
-	apiKey       string
-	adminToken   string
-	adminURL     string
-	upstream     string
-	upstreamID   string
-	loginFile    string
-	tokenDir     string
-	datastoreDir string
-	datastoreDB  string
-	logRequests  bool
-	logResponse  bool
-	settingsFile string
-	webURL       string
-	routes       []apisix.Route
+	listenAddr      string
+	apiKey          string
+	adminToken      string
+	adminURL        string
+	upstream        string
+	upstreamID      string
+	loginFile       string
+	tokenDir        string
+	datastoreDir    string
+	datastoreDB     string
+	logRequests     bool
+	logResponse     bool
+	settingsFile    string
+	webURL          string
+	googleClientID  string
+	routes          []apisix.Route
 }
 
 func loadConfig() (config, error) {
@@ -48,20 +49,21 @@ func loadConfig() (config, error) {
 	}
 
 	return config{
-		listenAddr:   envOrDefault("LISTEN_ADDR", fmt.Sprintf(":%d", settings.Port)),
-		apiKey:       secretValues.AdminKey,
-		adminToken:   secretValues.AdminToken,
-		adminURL:     envOrDefault("APISIX_ADMIN_URL", settings.AdminURL),
-		upstream:     envOrDefault("APISIX_UPSTREAM_ADDR", settings.UpstreamAddr),
-		upstreamID:   envOrDefault("APISIX_UPSTREAM_ID", settings.UpstreamID),
-		loginFile:    "./data/logins.json",
-		tokenDir:     "./data/runtime/access_tokens",
-		datastoreDir: envOrDefault("DATASTORE_DIR", "./data/runtime/datastores"),
-		datastoreDB:  envOrDefault("DATASTORE_DB", "./data/runtime/datastore.db"),
-		logRequests:  envOrDefaultBool("APISIX_DATASTORE_LOG_REQUESTS", settings.LogRequests),
-		logResponse:  envOrDefaultBool("APISIX_DATASTORE_LOG_RESPONSE", settings.LogResponse),
-		settingsFile: settingsFile,
-		webURL:       envOrDefault("APISIX_WEB_URL", settings.Web),
+		listenAddr:      envOrDefault("LISTEN_ADDR", fmt.Sprintf(":%d", settings.Port)),
+		apiKey:          secretValues.AdminKey,
+		adminToken:      secretValues.AdminToken,
+		adminURL:        envOrDefault("APISIX_ADMIN_URL", settings.AdminURL),
+		upstream:        envOrDefault("APISIX_UPSTREAM_ADDR", settings.UpstreamAddr),
+		upstreamID:      envOrDefault("APISIX_UPSTREAM_ID", settings.UpstreamID),
+		loginFile:       "./data/logins.json",
+		tokenDir:        "./data/runtime/access_tokens",
+		datastoreDir:    envOrDefault("DATASTORE_DIR", "./data/runtime/datastores"),
+		datastoreDB:     envOrDefault("DATASTORE_DB", "./data/runtime/datastore.db"),
+		logRequests:     envOrDefaultBool("APISIX_DATASTORE_LOG_REQUESTS", settings.LogRequests),
+		logResponse:     envOrDefaultBool("APISIX_DATASTORE_LOG_RESPONSE", settings.LogResponse),
+		settingsFile:    settingsFile,
+		webURL:          envOrDefault("APISIX_WEB_URL", settings.Web),
+		googleClientID:  envOrDefault("GOOGLE_CLIENT_ID", settings.GoogleClientID),
 		routes: []apisix.Route{
 			{ID: envOrDefault("APISIX_ROUTE_ID", "time"), Name: "go-time", URI: "/time"},
 			{ID: envOrDefault("APISIX_DOCS_ROUTE_ID", "go-time-docs"), Name: "go-time-docs", URI: "/docs"},
@@ -85,13 +87,14 @@ func loadConfig() (config, error) {
 }
 
 type settings struct {
-	Port         int    `json:"port"`
-	AdminURL     string `json:"admin_url"`
-	UpstreamAddr string `json:"upstream_addr"`
-	UpstreamID   string `json:"upstream_id"`
-	LogRequests  bool   `json:"log_requests"`
-	LogResponse  bool   `json:"log_response"`
-	Web          string `json:"web"`
+	Port           int    `json:"port"`
+	AdminURL       string `json:"admin_url"`
+	UpstreamAddr   string `json:"upstream_addr"`
+	UpstreamID     string `json:"upstream_id"`
+	LogRequests    bool   `json:"log_requests"`
+	LogResponse    bool   `json:"log_response"`
+	Web            string `json:"web"`
+	GoogleClientID string `json:"google_client_id"`
 }
 
 func loadSettings(path string) (settings, error) {

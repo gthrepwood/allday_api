@@ -98,7 +98,7 @@ func runWithConfig(ctx context.Context, cfg config) error {
 	}
 
 	log.Printf("Listening on %s", cfg.listenAddr)
-	server := &http.Server{Handler: httpapi.NewHandler(authService, cfg.adminToken, datastoreService, cfg.settingsFile, cfg.webURL, version)}
+	server := &http.Server{Handler: httpapi.NewHandler(authService, cfg.adminToken, datastoreService, cfg.settingsFile, cfg.webURL, cfg.googleClientID, version)}
 	serveErrors := make(chan error, 1)
 	go func() {
 		serveErrors <- server.Serve(listener)
