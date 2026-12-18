@@ -78,7 +78,7 @@ func loadConfig() (config, error) {
 			{ID: envOrDefault("APISIX_GETDATASTORE_ROUTE_ID", "go-time-getdatastore"), Name: "go-time-getdatastore", URI: "/getdatastore"},
 			{ID: envOrDefault("APISIX_SETUP_DATASTORE_ROUTE_ID", "go-time-setupdatastore"), Name: "go-time-setupdatastore", URI: "/setupdatastore"},
 			{ID: envOrDefault("APISIX_KEYS_IN_DATASTORE_ROUTE_ID", "go-time-keysindatastore"), Name: "go-time-keysindatastore", URI: "/keysindatastore"},
-			{ID: envOrDefault("APISIX_GET_DATASTORE_WS_ROUTE_ID", "go-time-getdatastorews"), Name: "go-time-getdatastorews", URI: "/getdatastorews"},
+			{ID: envOrDefault("APISIX_GET_DATASTORE_WS_ROUTE_ID", "go-time-getdatastorews"), Name: "go-time-getdatastorews", URI: "/getdatastorews", EnableWebSocket: true},
 			{ID: envOrDefault("APISIX_GETDEFAULTS_ROUTE_ID", "go-time-getdefaults"), Name: "go-time-getdefaults", URI: "/getdefaults"},
 			{ID: envOrDefault("APISIX_REFRESH_ROUTE_ID", "go-time-refresh"), Name: "go-time-refresh", URI: "/refresh"},
 			{ID: envOrDefault("APISIX_ACCESS_ROUTE_ID", "go-time-access"), Name: "go-time-access", URI: "/datastore/access"},

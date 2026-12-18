@@ -17,6 +17,9 @@ type Route struct {
 	ID   string
 	Name string
 	URI  string
+
+	// EnableWebSocket enables WebSocket proxying on this route.
+	EnableWebSocket bool
 }
 
 type Client struct {
@@ -28,9 +31,10 @@ type Client struct {
 }
 
 type routePayload struct {
-	Name       string `json:"name"`
-	URI        string `json:"uri"`
-	UpstreamID string `json:"upstream_id"`
+	Name           string `json:"name"`
+	URI            string `json:"uri"`
+	UpstreamID     string `json:"upstream_id"`
+	EnableWebsocket bool `json:"enable_websocket,omitempty"`
 }
 
 type upstreamPayload struct {
@@ -70,7 +74,7 @@ func (c Client) SyncRoute(ctx context.Context, route Route) error {
 		return fmt.Errorf("APISIX upstream ID must not be empty")
 	}
 
-	payload := routePayload{Name: route.Name, URI: route.URI, UpstreamID: c.UpstreamID}
+	payload := routePayload{Name: route.Name, URI: route.URI, UpstreamID: c.UpstreamID, EnableWebsocket: route.EnableWebSocket}
 	fullURL, err := url.JoinPath(c.Upstream, route.URI)
 	if err != nil {
 		return fmt.Errorf("build route URL: %w", err)
