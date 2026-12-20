@@ -103,6 +103,36 @@ func NewHandler(authenticator Authenticator, adminToken string, store Datastore,
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = fmt.Fprintln(w, time.Now().UTC().Format(time.RFC3339))
 	})
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, r *http.Request) {
+		if !requireGET(w, r) {
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, `User-agent: *
+Disallow: /db
+Disallow: /addkey
+Disallow: /delete
+Disallow: /update
+Disallow: /get
+Disallow: /getdatastore
+Disallow: /getdatastorews
+Disallow: /setupdatastore
+Disallow: /keysindatastore
+Disallow: /settings
+Disallow: /refresh
+Disallow: /datastore/access
+Disallow: /whoami
+Disallow: /users
+Disallow: /authorize
+Allow: /time
+Allow: /mysetup
+Allow: /login
+Allow: /newuser
+Allow: /openapi.json
+Allow: /docs
+Allow: /getdefaults
+`)
+	})
 	mux.HandleFunc("/login", func(w http.ResponseWriter, r *http.Request) {
 		if !requireMethod(w, r, http.MethodPost) {
 			return
@@ -186,6 +216,32 @@ func NewHandler(authenticator Authenticator, adminToken string, store Datastore,
 	})
 	mux.HandleFunc("/db", func(w http.ResponseWriter, r *http.Request) {
 		if !requireGET(w, r) {
+			return
+		}
+		token := ""
+		fields := strings.Fields(r.Header.Get("Authorization"))
+		if len(fields) == 2 && strings.EqualFold(fields[0], "Bearer") {
+			token = fields[1]
+		}
+		if token == "" {
+			token = strings.TrimSpace(r.Header.Get("AccesToken"))
+		}
+		if token == "" {
+			r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+			decoder := json.NewDecoder(r.Body)
+			decoder.DisallowUnknownFields()
+
+			var request struct {
+				Token string `json:"token"`
+			}
+			if err := decoder.Decode(&request); err != nil {
+				http.Error(w, "invalid JSON request", http.StatusBadRequest)
+				return
+			}
+			token = request.Token
+		}
+		if token == "" || !secureTokenEqual(token, adminToken) {
+			writeUnauthorized(w)
 			return
 		}
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/big"
 	"net/http"
 	"os"
@@ -184,7 +185,56 @@ func NewService(loginFile, tokenDir string) (*Service, error) {
 		return nil, fmt.Errorf("token storage path is not a directory")
 	}
 
-	return &Service{passwordHashes: passwordHashes, loginFile: loginFile, tokenDir: tokenDir, tokenCache: make(map[string]*tokenCacheEntry)}, nil
+	service := &Service{passwordHashes: passwordHashes, loginFile: loginFile, tokenDir: tokenDir, tokenCache: make(map[string]*tokenCacheEntry)}
+	if err := service.CleanupExpiredTokens(); err != nil {
+		return nil, fmt.Errorf("cleanup expired tokens: %w", err)
+	}
+	return service, nil
+}
+
+func (s *Service) CleanupExpiredTokens() error {
+	entries, err := os.ReadDir(s.tokenDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("read token directory: %w", err)
+	}
+
+	now := time.Now().UTC()
+	removed := 0
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		path := filepath.Join(s.tokenDir, entry.Name())
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			log.Printf("read token record %q: %v", path, err)
+			continue
+		}
+		var record tokenRecord
+		if err := json.Unmarshal(data, &record); err != nil || record.LoginName == "" || record.ExpiresAt.IsZero() {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				log.Printf("remove malformed token record %q: %v", path, err)
+			} else {
+				removed++
+			}
+			continue
+		}
+		if !now.Before(record.ExpiresAt) {
+			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				log.Printf("remove expired token record %q: %v", path, err)
+			} else {
+				removed++
+			}
+		}
+	}
+	log.Printf("removed %d expired token records", removed)
+	return nil
 }
 
 func (s *Service) Login(loginName, password string) (string, error) {

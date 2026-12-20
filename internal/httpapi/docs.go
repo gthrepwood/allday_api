@@ -9,6 +9,12 @@ const openAPISpec = `{
   "servers": [
     { "url": "/" }
   ],
+  "tags": [
+    { "name": "Authentication", "description": "Login, user accounts, and authorization" },
+    { "name": "Datastore", "description": "Key/value datastore operations" },
+    { "name": "Settings", "description": "Server runtime settings and defaults" },
+    { "name": "Public", "description": "Endpoints requiring no authentication" }
+  ],
   "components": {
     "securitySchemes": {
       "BearerAuth": {
@@ -26,6 +32,7 @@ const openAPISpec = `{
     "/login": {
       "post": {
         "summary": "Log in and receive an access token",
+        "tags": ["Authentication"],
         "requestBody": {
           "required": true,
           "content": {
@@ -62,9 +69,49 @@ const openAPISpec = `{
         }
       }
     },
+    "/login/google": {
+      "post": {
+        "summary": "Log in with a Google ID token and receive an access token",
+        "tags": ["Authentication"],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["id_token"],
+                "properties": {
+                  "id_token": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Access token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["AccesToken"],
+                  "properties": {
+                    "AccesToken": { "type": "string" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Malformed request" },
+          "401": { "description": "Invalid Google ID token" },
+          "503": { "description": "No login accounts are configured" }
+        }
+      }
+    },
     "/newuser": {
       "post": {
         "summary": "Create a login account using the local admin token",
+        "tags": ["Authentication"],
         "requestBody": {
           "required": true,
           "content": {
@@ -93,6 +140,7 @@ const openAPISpec = `{
     "/time": {
       "get": {
         "summary": "Get the current UTC time",
+        "tags": ["Public"],
         "responses": {
           "200": {
             "description": "Current time in RFC 3339 format",
@@ -109,6 +157,7 @@ const openAPISpec = `{
     "/mysetup": {
       "get": {
         "summary": "Get server settings QR code",
+        "tags": ["Settings"],
         "responses": {
           "200": {
             "description": "PNG QR code of server settings",
@@ -122,9 +171,27 @@ const openAPISpec = `{
         }
       }
     },
+    "/robots.txt": {
+      "get": {
+        "summary": "Robots exclusion policy",
+        "tags": ["Public"],
+        "responses": {
+          "200": {
+            "description": "robots.txt content disallowing crawler access to sensitive paths",
+            "content": {
+              "text/plain": {
+                "schema": { "type": "string" }
+              }
+            }
+          },
+          "405": { "description": "Method not allowed" }
+        }
+      }
+    },
     "/whoami": {
       "get": {
         "summary": "Get the logged-in username",
+        "tags": ["Authentication"],
         "security": [
           { "BearerAuth": [] },
           { "AccessTokenHeader": [] }
@@ -148,17 +215,65 @@ const openAPISpec = `{
         }
       }
     },
+    "/users": {
+      "get": {
+        "summary": "List all registered usernames",
+        "tags": ["Authentication"],
+        "security": [
+          { "BearerAuth": [] },
+          { "AccessTokenHeader": [] }
+        ],
+        "responses": {
+          "200": {
+            "description": "Registered users",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["users"],
+                  "properties": {
+                    "users": { "type": "array", "items": { "type": "string" } }
+                  }
+                }
+              }
+            }
+          },
+          "401": { "description": "Missing, invalid, or expired token" }
+        }
+      }
+    },
     "/db": {
       "get": {
-        "summary": "Dump all records and authorizations (no auth)",
+        "summary": "Dump all records and authorizations (admin token required)",
+        "tags": ["Authentication"],
+        "security": [
+          { "BearerAuth": [] },
+          { "AccessTokenHeader": [] }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
         "responses": {
-          "200": { "description": "Plain-text table of records and access grants" }
+          "200": { "description": "Plain-text table of records and access grants" },
+          "401": { "description": "Invalid or missing admin token" },
+          "405": { "description": "Method not allowed" }
         }
       }
     },
     "/addkey": {
       "post": {
         "summary": "Add a key/value pair to a datastore",
+        "tags": ["Datastore"],
         "security": [
           { "BearerAuth": [] },
           { "AccessTokenHeader": [] }
@@ -204,6 +319,7 @@ const openAPISpec = `{
     "/delete": {
       "delete": {
         "summary": "Delete a key from a datastore",
+        "tags": ["Datastore"],
         "security": [
           { "BearerAuth": [] },
           { "AccessTokenHeader": [] }
@@ -247,6 +363,7 @@ const openAPISpec = `{
     "/update": {
       "patch": {
         "summary": "Update the value of an existing key in a datastore",
+        "tags": ["Datastore"],
         "security": [
           { "BearerAuth": [] },
           { "AccessTokenHeader": [] }
@@ -291,6 +408,7 @@ const openAPISpec = `{
     "/get": {
       "get": {
         "summary": "Get values for a key from a datastore",
+        "tags": ["Datastore"],
         "security": [
           { "BearerAuth": [] },
           { "AccessTokenHeader": [] }
@@ -323,6 +441,7 @@ const openAPISpec = `{
     "/getdatastore": {
       "get": {
         "summary": "Get all records for a datastore",
+        "tags": ["Datastore"],
         "security": [
           { "BearerAuth": [] },
           { "AccessTokenHeader": [] }
@@ -367,6 +486,7 @@ const openAPISpec = `{
     "/getdefaults": {
       "get": {
         "summary": "Get common defaults for a topic",
+        "tags": ["Settings"],
         "parameters": [
           { "name": "topic", "in": "query", "required": true, "schema": { "type": "string" } }
         ],
@@ -388,6 +508,7 @@ const openAPISpec = `{
     "/setupdatastore": {
       "post": {
         "summary": "Configure uniqueness rules for a datastore",
+        "tags": ["Datastore"],
         "security": [
           { "BearerAuth": [] },
           { "AccessTokenHeader": [] }
@@ -439,6 +560,7 @@ const openAPISpec = `{
       },
       "get": {
         "summary": "Get the uniqueness rules configured for a datastore",
+        "tags": ["Datastore"],
         "security": [
           { "BearerAuth": [] },
           { "AccessTokenHeader": [] }
@@ -478,6 +600,7 @@ const openAPISpec = `{
     "/keysindatastore": {
       "get": {
         "summary": "Get all unique keys in a datastore",
+        "tags": ["Datastore"],
         "security": [
           { "BearerAuth": [] },
           { "AccessTokenHeader": [] }
@@ -507,9 +630,155 @@ const openAPISpec = `{
         }
       }
     },
+    "/authorize": {
+      "post": {
+        "summary": "Grant a user read/write access to a datastore or key",
+        "tags": ["Authentication"],
+        "security": [
+          { "BearerAuth": [] },
+          { "AccessTokenHeader": [] }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["datastore", "user", "read", "write"],
+                "properties": {
+                  "datastore": { "type": "string" },
+                  "list": { "type": "string", "description": "Alternative to datastore" },
+                  "key": { "type": "string", "description": "Optional key for key-level grants" },
+                  "user": { "type": "string" },
+                  "read": { "type": "boolean" },
+                  "write": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Access granted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["datastore", "user", "read", "write"],
+                  "properties": {
+                    "datastore": { "type": "string" },
+                    "key": { "type": "string" },
+                    "user": { "type": "string" },
+                    "read": { "type": "boolean" },
+                    "write": { "type": "boolean" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Malformed request" },
+          "401": { "description": "Missing, invalid, or expired token" },
+          "500": { "description": "Authorization could not be saved" }
+        }
+      },
+      "delete": {
+        "summary": "Revoke a user's access to a datastore or key",
+        "tags": ["Authentication"],
+        "security": [
+          { "BearerAuth": [] },
+          { "AccessTokenHeader": [] }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["datastore", "user"],
+                "properties": {
+                  "datastore": { "type": "string" },
+                  "list": { "type": "string", "description": "Alternative to datastore" },
+                  "key": { "type": "string", "description": "Optional key for key-level revocation" },
+                  "user": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Access revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["datastore", "user"],
+                  "properties": {
+                    "datastore": { "type": "string" },
+                    "key": { "type": "string" },
+                    "user": { "type": "string" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Malformed request" },
+          "401": { "description": "Missing, invalid, or expired token" },
+          "500": { "description": "Authorization could not be removed" }
+        }
+      }
+    },
+    "/rename": {
+      "post": {
+        "summary": "Rename a key in a datastore",
+        "tags": ["Datastore"],
+        "security": [
+          { "BearerAuth": [] },
+          { "AccessTokenHeader": [] }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["datastore", "old_key", "new_key"],
+                "properties": {
+                  "datastore": { "type": "string" },
+                  "old_key": { "type": "string" },
+                  "new_key": { "type": "string" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Key renamed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["updated"],
+                  "properties": {
+                    "updated": { "type": "integer" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Malformed request" },
+          "401": { "description": "Missing, invalid, or expired token" },
+          "403": { "description": "Write access denied" },
+          "409": { "description": "New key already exists" },
+          "500": { "description": "Key could not be renamed" }
+        }
+      }
+    },
     "/getdatastorews": {
       "get": {
         "summary": "WebSocket stream of datastore changes",
+        "tags": ["Datastore"],
         "description": "Subscribes to real-time datastore change events (add/delete) over WebSocket. Authenticate via the Authorization: Bearer header or the token query parameter.",
         "security": [
           { "BearerAuth": [] },
@@ -527,6 +796,7 @@ const openAPISpec = `{
     "/settings": {
       "get": {
         "summary": "Get the current runtime settings",
+        "tags": ["Settings"],
         "security": [
           { "BearerAuth": [] },
           { "AccessTokenHeader": [] }
@@ -554,6 +824,7 @@ const openAPISpec = `{
       },
       "post": {
         "summary": "Update runtime settings",
+        "tags": ["Settings"],
         "security": [
           { "BearerAuth": [] },
           { "AccessTokenHeader": [] }
@@ -602,6 +873,7 @@ const openAPISpec = `{
     "/refresh": {
       "get": {
         "summary": "Refresh settings and invalidate caches",
+        "tags": ["Settings"],
         "description": "Forces an immediate re-read of settings.json from disk and invalidates both the settings cache and the datastore read cache",
         "responses": {
           "200": {
@@ -623,6 +895,7 @@ const openAPISpec = `{
     "/datastore/access": {
       "post": {
         "summary": "Update datastore read/write access lists",
+        "tags": ["Datastore"],
         "description": "Replaces the read and write access lists for a datastore. Requires admin token.",
         "security": [],
         "requestBody": {
@@ -661,6 +934,39 @@ const openAPISpec = `{
           "400": { "description": "Malformed request" },
           "401": { "description": "Invalid admin token" },
           "500": { "description": "Access lists could not be updated" }
+        }
+      },
+      "get": {
+        "summary": "Get read/write access grants for a datastore and key",
+        "tags": ["Datastore"],
+        "security": [
+          { "BearerAuth": [] },
+          { "AccessTokenHeader": [] }
+        ],
+        "parameters": [
+          { "name": "datastore", "in": "query", "required": true, "schema": { "type": "string" } },
+          { "name": "key", "in": "query", "required": false, "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Access grants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["datastore", "read", "write"],
+                  "properties": {
+                    "datastore": { "type": "string" },
+                    "read": { "type": "array", "items": { "type": "string" } },
+                    "write": { "type": "array", "items": { "type": "string" } }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "Malformed request" },
+          "401": { "description": "Missing, invalid, or expired token" },
+          "500": { "description": "Access grants could not be read" }
         }
       }
     }

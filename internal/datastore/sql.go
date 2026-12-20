@@ -57,6 +57,10 @@ func (s *SQLService) createSchema() error {
 		`CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY, datastore_id TEXT NOT NULL REFERENCES datastores(id) ON DELETE CASCADE, user_id TEXT REFERENCES users(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, added_at TIMESTAMPTZ NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS datastore_rules (datastore_id TEXT PRIMARY KEY REFERENCES datastores(id) ON DELETE CASCADE, key_unique BOOLEAN NOT NULL DEFAULT false, value_unique BOOLEAN NOT NULL DEFAULT false, key_value_unique BOOLEAN NOT NULL DEFAULT false)`,
 		`CREATE TABLE IF NOT EXISTS record_access (datastore_id TEXT NOT NULL REFERENCES datastores(id) ON DELETE CASCADE, key TEXT NOT NULL, owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, grantee_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, can_read BOOLEAN NOT NULL DEFAULT false, can_write BOOLEAN NOT NULL DEFAULT false, PRIMARY KEY (datastore_id, key, grantee_user_id))`,
+		`CREATE TABLE IF NOT EXISTS audit_log (id TEXT PRIMARY KEY, action TEXT NOT NULL, datastore TEXT, key TEXT, user_id TEXT REFERENCES users(id) ON DELETE SET NULL, created_at TIMESTAMPTZ NOT NULL, details TEXT)`,
+		`CREATE INDEX IF NOT EXISTS idx_audit_log_created_at ON audit_log (created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_audit_log_action ON audit_log (action)`,
+		`CREATE INDEX IF NOT EXISTS idx_audit_log_datastore ON audit_log (datastore)`,
 	}
 	for _, stmt := range stmts {
 		if _, err := s.db.Exec(stmt); err != nil {
@@ -117,6 +121,23 @@ func (s *SQLService) logJSON(action string, fields ...any) {
 		return
 	}
 	log.Println(string(b))
+}
+
+func (s *SQLService) auditLog(tx *sql.Tx, action, datastore, key, userID string, details map[string]any) {
+	id := mustNewID()
+	var detailBytes []byte
+	if len(details) > 0 {
+		var err error
+		detailBytes, err = json.Marshal(details)
+		if err != nil {
+			log.Printf("audit log marshal error: %v", err)
+			return
+		}
+	}
+	_, err := tx.Exec("INSERT INTO audit_log (id, action, datastore, key, user_id, created_at, details) VALUES (?, ?, ?, ?, ?, ?, ?)", id, action, datastore, key, userID, time.Now().UTC(), string(detailBytes))
+	if err != nil {
+		log.Printf("audit log insert error: %v", err)
+	}
 }
 
 func (s *SQLService) InvalidateCache() {}
@@ -329,6 +350,8 @@ func (s *SQLService) AddKey(datastore, loginName, key, value, id string) (int, e
 		}
 	}
 
+	s.auditLog(tx, "add", datastore, key, userID, map[string]any{"id": id, "value": value})
+
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit transaction: %w", err)
 	}
@@ -364,7 +387,7 @@ func (s *SQLService) SetupDatastore(datastore, loginName string, rules Rules) er
 	if err != nil {
 		return err
 	}
-	_, err = s.getOrCreateUser(tx, loginName)
+	userID, err := s.getOrCreateUser(tx, loginName)
 	if err != nil {
 		return err
 	}
@@ -399,10 +422,11 @@ func (s *SQLService) SetupDatastore(datastore, loginName string, rules Rules) er
 		}
 	}
 
+	s.auditLog(tx, "setup", datastore, "", userID, map[string]any{"rules": rules})
+	s.logJSON("setup", "datastore", datastore, "rules", rules)
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit transaction: %w", err)
 	}
-	s.logJSON("setup", "datastore", datastore, "rules", rules)
 	return nil
 }
 
@@ -411,7 +435,69 @@ func (s *SQLService) UpdateAccess(datastore string, read, write []string) error 
 }
 
 func (s *SQLService) Authorize(datastore, key, user string, read, write bool) error {
-	return nil
+	if datastore == "" || user == "" {
+		return errors.New("datastore and user are required")
+	}
+	if !read && !write {
+		return errors.New("at least one of read or write must be requested")
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	datastoreID, found, err := s.getDatastoreID(tx, datastore)
+	if err != nil || !found {
+		return errors.New("datastore not found")
+	}
+	granteeID, err := s.getOrCreateUser(tx, user)
+	if err != nil {
+		return errors.New("user not found")
+	}
+
+	// Resolve the owner of the key. If key is "owner/key" format, look up the owner
+	// by username; otherwise find the user who created the record with this key.
+	var ownerID string
+	if ownerName, actualKey, ok := parseSharedKey(key); ok {
+		oid, ok, err := s.getUserID(tx, ownerName)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return errors.New("owner not found")
+		}
+		ownerID = oid
+		key = actualKey
+	} else {
+		var uid string
+		err := tx.QueryRow("SELECT user_id FROM records WHERE datastore_id = ? AND key = ? LIMIT 1", datastoreID, key).Scan(&uid)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == sql.ErrNoRows {
+			// No record yet; the authorizer becomes the owner
+			uid, err = s.getOrCreateUser(tx, user)
+			if err != nil {
+				return errors.New("user not found")
+			}
+		}
+		ownerID = uid
+	}
+
+	if read {
+		_, err = tx.Exec("INSERT INTO record_access (datastore_id, key, owner_user_id, grantee_user_id, can_read, can_write) VALUES (?, ?, ?, ?, 1, 0) ON CONFLICT (datastore_id, key, grantee_user_id) DO UPDATE SET can_read = 1", datastoreID, key, ownerID, granteeID)
+		if err != nil {
+			return err
+		}
+	}
+	if write {
+		_, err = tx.Exec("INSERT INTO record_access (datastore_id, key, owner_user_id, grantee_user_id, can_read, can_write) VALUES (?, ?, ?, ?, 1, 1) ON CONFLICT (datastore_id, key, grantee_user_id) DO UPDATE SET can_read = 1, can_write = 1", datastoreID, key, ownerID, granteeID)
+		if err != nil {
+			return err
+		}
+	}
+	s.auditLog(tx, "authorize", datastore, key, granteeID, map[string]any{"user": user, "owner": ownerID, "read": read, "write": write})
+	return tx.Commit()
 }
 
 func (s *SQLService) Deauthorize(datastore, key, user string) error {
@@ -427,7 +513,7 @@ func (s *SQLService) Deauthorize(datastore, key, user string) error {
 	if err != nil || !found {
 		return errors.New("datastore not found")
 	}
-	_, ok, err := s.getUserID(tx, user)
+	userID, ok, err := s.getUserID(tx, user)
 	if err != nil || !ok {
 		return errors.New("user not found")
 	}
@@ -436,6 +522,7 @@ func (s *SQLService) Deauthorize(datastore, key, user string) error {
 		return err
 	}
 	_, _ = res.RowsAffected()
+	s.auditLog(tx, "deauthorize", datastore, key, userID, map[string]any{"user": user})
 	return tx.Commit()
 }
 
@@ -503,6 +590,7 @@ func (s *SQLService) ShareKey(datastore, owner, key, grantee string, read, write
 	if err != nil {
 		return err
 	}
+	s.auditLog(tx, "share", datastore, key, ownerID, map[string]any{"grantee": grantee, "can_read": read, "can_write": write})
 	return tx.Commit()
 }
 
@@ -678,7 +766,7 @@ func (s *SQLService) DeleteKey(datastore, loginName, key string) (int, error) {
 		tx.Commit()
 		return 0, nil
 	}
-	_, _, err = s.getUserID(tx, loginName)
+	userID, _, err := s.getUserID(tx, loginName)
 	if err != nil {
 		return 0, errors.New("write access denied")
 	}
@@ -690,6 +778,7 @@ func (s *SQLService) DeleteKey(datastore, loginName, key string) (int, error) {
 	if _, err := tx.Exec("DELETE FROM records WHERE datastore_id = ? AND key = ?", datastoreID, key); err != nil {
 		return 0, err
 	}
+	s.auditLog(tx, "delete", datastore, key, userID, map[string]any{"deleted": deletedCount})
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit transaction: %w", err)
 	}
@@ -715,7 +804,7 @@ func (s *SQLService) DeleteID(datastore, loginName, id string) (int, error) {
 		tx.Commit()
 		return 0, nil
 	}
-	_, _, err = s.getUserID(tx, loginName)
+	userID, _, err := s.getUserID(tx, loginName)
 	if err != nil {
 		return 0, errors.New("write access denied")
 	}
@@ -728,6 +817,7 @@ func (s *SQLService) DeleteID(datastore, loginName, id string) (int, error) {
 	if _, err := tx.Exec("DELETE FROM records WHERE datastore_id = ? AND id = ?", datastoreID, id); err != nil {
 		return 0, err
 	}
+	s.auditLog(tx, "delete", datastore, deletedKey, userID, map[string]any{"id": id, "deleted": deletedCount})
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit transaction: %w", err)
 	}
@@ -753,7 +843,7 @@ func (s *SQLService) UpdateKey(datastore, loginName, key, value string) (int, er
 		tx.Commit()
 		return 0, nil
 	}
-	_, _, err = s.getUserID(tx, loginName)
+	userID, _, err := s.getUserID(tx, loginName)
 	if err != nil {
 		return 0, errors.New("write access denied")
 	}
@@ -783,6 +873,7 @@ func (s *SQLService) UpdateKey(datastore, loginName, key, value string) (int, er
 	if _, err := tx.Exec("UPDATE records SET value = ?, added_at = ? WHERE datastore_id = ? AND key = ?", value, now, datastoreID, key); err != nil {
 		return 0, err
 	}
+	s.auditLog(tx, "update", datastore, key, userID, map[string]any{"value": value, "updated": len(ids)})
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit transaction: %w", err)
 	}
@@ -847,6 +938,7 @@ func (s *SQLService) RenameKey(datastore, loginName, oldKey, newKey string) (int
 	if err != nil {
 		return 0, err
 	}
+	s.auditLog(tx, "rename", datastore, newKey, userID, map[string]any{"old_key": oldKey, "updated": updated})
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("commit transaction: %w", err)
 	}

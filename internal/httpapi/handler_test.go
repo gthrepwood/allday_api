@@ -1033,6 +1033,122 @@ func TestSettingsBackupOnChange(t *testing.T) {
 
 var newTestHandlerSettingsFile string
 
+func TestDbEndpointRequiresAdminToken(t *testing.T) {
+	handler := newTestHandler(t)
+
+	// No body returns 400
+	noBody := httptest.NewRequest(http.MethodGet, "/db", nil)
+	noBodyResp := httptest.NewRecorder()
+	handler.ServeHTTP(noBodyResp, noBody)
+	if noBodyResp.Code != http.StatusBadRequest {
+		t.Fatalf("GET /db no body status = %d, want 400", noBodyResp.Code)
+	}
+
+	// Wrong token returns 401
+	wrongBody := httptest.NewRequest(http.MethodGet, "/db", strings.NewReader(`{"token":"wrong-token"}`))
+	wrongBody.Header.Set("Content-Type", "application/json")
+	wrongResp := httptest.NewRecorder()
+	handler.ServeHTTP(wrongResp, wrongBody)
+	if wrongResp.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /db wrong token status = %d, want 401", wrongResp.Code)
+	}
+
+	// Empty token returns 401
+	emptyBody := httptest.NewRequest(http.MethodGet, "/db", strings.NewReader(`{}`))
+	emptyBody.Header.Set("Content-Type", "application/json")
+	emptyResp := httptest.NewRecorder()
+	handler.ServeHTTP(emptyResp, emptyBody)
+	if emptyResp.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /db empty token status = %d, want 401", emptyResp.Code)
+	}
+
+	// Valid admin token returns 200
+	validBody := httptest.NewRequest(http.MethodGet, "/db", strings.NewReader(`{"token":"local-admin-token"}`))
+	validBody.Header.Set("Content-Type", "application/json")
+	validResp := httptest.NewRecorder()
+	handler.ServeHTTP(validResp, validBody)
+	if validResp.Code != http.StatusOK {
+		t.Fatalf("GET /db valid token status = %d, want 200: %s", validResp.Code, validResp.Body.String())
+	}
+	if validResp.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want text/plain; charset=utf-8", validResp.Header().Get("Content-Type"))
+	}
+
+	// Valid Bearer token in Authorization header returns 200
+	bearerReq := httptest.NewRequest(http.MethodGet, "/db", nil)
+	bearerReq.Header.Set("Authorization", "Bearer local-admin-token")
+	bearerResp := httptest.NewRecorder()
+	handler.ServeHTTP(bearerResp, bearerReq)
+	if bearerResp.Code != http.StatusOK {
+		t.Fatalf("GET /db bearer token status = %d, want 200: %s", bearerResp.Code, bearerResp.Body.String())
+	}
+
+	// Valid AccesToken header returns 200
+	accesTokenReq := httptest.NewRequest(http.MethodGet, "/db", nil)
+	accesTokenReq.Header.Set("AccesToken", "local-admin-token")
+	accesTokenResp := httptest.NewRecorder()
+	handler.ServeHTTP(accesTokenResp, accesTokenReq)
+	if accesTokenResp.Code != http.StatusOK {
+		t.Fatalf("GET /db AccesToken header status = %d, want 200: %s", accesTokenResp.Code, accesTokenResp.Body.String())
+	}
+
+	// Wrong Bearer token returns 401
+	wrongBearerReq := httptest.NewRequest(http.MethodGet, "/db", nil)
+	wrongBearerReq.Header.Set("Authorization", "Bearer wrong-token")
+	wrongBearerResp := httptest.NewRecorder()
+	handler.ServeHTTP(wrongBearerResp, wrongBearerReq)
+	if wrongBearerResp.Code != http.StatusUnauthorized {
+		t.Fatalf("GET /db wrong bearer token status = %d, want 401", wrongBearerResp.Code)
+	}
+
+	// Wrong method returns 405
+	postReq := httptest.NewRequest(http.MethodPost, "/db", strings.NewReader(`{"token":"local-admin-token"}`))
+	postResp := httptest.NewRecorder()
+	handler.ServeHTTP(postResp, postReq)
+	if postResp.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /db status = %d, want 405", postResp.Code)
+	}
+}
+
+func TestRobotsTxtEndpoint(t *testing.T) {
+	handler := newTestHandler(t)
+
+	// Public endpoint, no auth required
+	req := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	resp := httptest.NewRecorder()
+	handler.ServeHTTP(resp, req)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("GET /robots.txt status = %d, want 200", resp.Code)
+	}
+	if resp.Header().Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Errorf("Content-Type = %q, want text/plain; charset=utf-8", resp.Header().Get("Content-Type"))
+	}
+	body := resp.Body.String()
+	if !strings.Contains(body, "Disallow: /db") {
+		t.Error("/robots.txt does not disallow /db")
+	}
+	if !strings.Contains(body, "Allow: /time") {
+		t.Error("/robots.txt does not allow /time")
+	}
+	if !strings.Contains(body, "Allow: /docs") {
+		t.Error("/robots.txt does not allow /docs")
+	}
+	if !strings.Contains(body, "Allow: /openapi.json") {
+		t.Error("/robots.txt does not allow /openapi.json")
+	}
+	if !strings.Contains(body, "User-agent: *") {
+		t.Error("/robots.txt missing User-agent: *")
+	}
+
+	// Wrong method returns 405
+	postReq := httptest.NewRequest(http.MethodPost, "/robots.txt", nil)
+	postResp := httptest.NewRecorder()
+	handler.ServeHTTP(postResp, postReq)
+	if postResp.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST /robots.txt status = %d, want 405", postResp.Code)
+	}
+}
+
 func TestDatastoreWSRequiresAuthentication(t *testing.T) {
 	handler := newTestHandler(t)
 	server := httptest.NewServer(handler)
