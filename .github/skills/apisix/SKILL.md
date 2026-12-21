@@ -150,7 +150,7 @@ Use the APISIX gateway data port, not the Admin API port, for application calls.
 | `POST` | `/setupdatastore` | Bearer token or `AccesToken` header |
 | `GET` | `/setupdatastore` | Bearer token or `AccesToken` header |
 | `GET` | `/getdatastorews` | Bearer token or `AccesToken` header (WebSocket) |
-| `GET` | `/refresh` | No authentication |
+| `GET` | `/refresh` | Bearer token or `AccesToken` header |
 | `POST` | `/datastore/access` | Admin token in JSON body |
 
 Unsupported methods receive `405 Method Not Allowed`.
@@ -365,4 +365,8 @@ request crosses an untrusted network.
   `DisallowUnknownFields`; send exactly the documented request fields.
 
 Use HTTPS for credentials and bearer tokens, and protect the Admin API
-connection, outside a trusted network.
+connection, outside a trusted network. Bind the Go service port to loopback or a
+private network so clients cannot bypass APISIX and reach plain HTTP directly.
+Browser WebSocket connections to `/getdatastorews` must be same-origin. The HTTP
+handler redacts request/response bodies and sensitive query values from its own
+access logs; still prefer bearer headers over query-string tokens.

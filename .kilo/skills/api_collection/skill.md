@@ -116,7 +116,7 @@ datastore. `GET /datastore/access` returns grants for a datastore (and optional 
 - `GET /time` — RFC 3339 UTC time
 - `GET /getdefaults?topic=<topic>` — embedded `common.json` for topic (no `/`, `.`, `..`; 400/404 otherwise)
 - `GET /docs`, `GET /openapi.json`, `GET /robots.txt`
-- `GET /refresh` — re-read settings, invalidate caches
+- `GET /refresh` — re-read settings, invalidate caches; requires a bearer token
 - `POST /login`, `POST /login/google`
 
 ### Admin / debug endpoints
@@ -139,7 +139,7 @@ Overridable via env: `LISTEN_ADDR`, `APISIX_ADMIN_URL`, `APISIX_UPSTREAM_ADDR`,
 `APISIX_UPSTREAM_ID`, `APISIX_DATASTORE_LOG_REQUESTS`, `APISIX_DATASTORE_LOG_RESPONSE`,
 `APISIX_WEB_URL`.
 
-`GET /refresh` (no auth) forces a re-read and cache invalidation.
+`GET /refresh` requires a bearer token and forces a re-read and cache invalidation.
 
 `GET /db` (admin token) dumps all data/grants.
 
@@ -147,8 +147,8 @@ Overridable via env: `LISTEN_ADDR`, `APISIX_ADMIN_URL`, `APISIX_UPSTREAM_ADDR`,
 
 ## WebSocket `/getdatastorews`
 
-Connect with bearer header, `AccesToken` header, or `?token=` query. Receives JSON
-events on every add/update/delete:
+Connect with bearer header, `AccesToken` header, or `?token=` query. Browser
+connections must be same-origin. Receives JSON events on every add/update/delete:
 
 ```json
 {"action":"add","datastore":"app","key":"color","value":"blue","id":"abc123","added_at":"..."}

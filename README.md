@@ -91,7 +91,7 @@ address used to reach the APISIX Admin API:
 | `upstream_addr` | string | `""` | Upstream address for APISIX (`""` = auto-detect) |
 | `upstream_id` | string | `go-time-upstream` | Upstream ID in APISIX |
 | `log_requests` | bool | `true` | Enable request logging |
-| `log_response` | bool | `false` | Enable response body logging |
+| `log_response` | bool | `false` | Enable datastore response logging; HTTP response bodies are never logged |
 | `web` | string | — | Web interface URL for viewing todo data |
 
 ### Secrets
@@ -150,7 +150,7 @@ Build and run:
 
 ```sh
 docker build -t api-collection:latest .
-docker run --rm -p 8080:8080 \
+docker run --rm -p 127.0.0.1:8080:8080 \
   -v ./data:/data \
   -e APISIX_API_KEY='<APISIX admin key>' \
   api-collection:latest
@@ -161,7 +161,7 @@ Or with Buildah/Podman:
 ```sh
 buildah bud -t api-collection:latest .
 podman build -t api-collection:latest .
-podman run --rm -p 8080:8080 -v ./data:/data -e APISIX_API_KEY='<APISIX admin key>' api-collection:latest
+podman run --rm -p 127.0.0.1:8080:8080 -v ./data:/data -e APISIX_API_KEY='<APISIX admin key>' api-collection:latest
 ```
 
 To use a different port, change `port` in `./data/settings.json` and publish the
@@ -519,13 +519,14 @@ curl -s -X POST http://127.0.0.1:8080/settings \
 | `upstream_addr` | string | Upstream address (`""` = auto-detect) |
 | `upstream_id` | string | Upstream ID in APISIX |
 | `log_requests` | bool | Enable request logging |
-| `log_response` | bool | Enable response body logging |
+| `log_response` | bool | Enable datastore response logging; HTTP response bodies are never logged |
 | `web` | string | Web interface URL for todo data |
 
 Behavior:
 
 - Creates a timestamped backup (`settings.json.YYYYMMDD-HHMMSS`) before changes
 - Applies runtime changes immediately (e.g. `log_requests`, `log_response`)
+- HTTP request and response bodies are never written to logs, even when request logging is enabled
 - Returns the full updated settings object
 - Returns `400 Bad Request` for invalid values (e.g. port out of range)
 - If no field actually changes, no backup is created and the file is untouched
@@ -546,10 +547,11 @@ Behavior:
 
 Force an immediate re-read of `settings.json` from disk and invalidate both the
 settings cache and the datastore read cache. Use after externally modifying
-`settings.json` to pick up changes without restarting. No authentication required.
+`settings.json` to pick up changes without restarting. Requires a bearer token.
 
 ```sh
-curl 'http://127.0.0.1:8080/refresh'
+curl 'http://127.0.0.1:8080/refresh' \
+  -H 'Authorization: Bearer <access-token>'
 # -> {"status":"refreshed"}
 ```
 
@@ -585,7 +587,7 @@ Response: the raw contents of `common.json` served as `application/json`.
 
 `GET /getdatastorews` pushes JSON events for every add/update/delete on any
 datastore. Authenticate via `Authorization: Bearer`, `AccesToken` header, or
-`token` query parameter.
+`token` query parameter. Browser WebSocket connections must be same-origin.
 
 Event format:
 
@@ -708,5 +710,15 @@ its key, value, and UTC `added_at` timestamp. Audit entries are written to
 - Token lifetime is 60 minutes.
 - The APISIX Admin API key is used only for startup route synchronization. Use HTTPS
   when sending passwords or bearer tokens over an untrusted network.
+- Keep the Go service port bound to loopback or a private network. Put APISIX or another
+  reverse proxy in front of it for public HTTPS access; do not publish the plain HTTP port.
+- The HTTP handler sets `X-Content-Type-Options`, `X-Frame-Options`, and
+  `Referrer-Policy` headers. Configure TLS certificates, HTTP-to-HTTPS redirects, and
+  HSTS at APISIX or the external reverse proxy.
+- Request and response bodies are not logged by the HTTP handler. Query-string tokens
+  are redacted from HTTP access logs, but bearer tokens should still be sent in headers
+  whenever possible.
+- Runtime SQLite databases under `data/runtime/` and `data/tmp/datastore.db` are ignored
+  by Git and must not be committed.
 - `/db` dumps all data and grants — protect the admin token like a password.
 - `/robots.txt` disallows crawlers from sensitive paths.
