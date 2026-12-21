@@ -2,6 +2,8 @@
 !/data/settings.json
 /data/logins.json
 /data/secrets.json
+/data/tmp/datastore.db
+/data/runtime/
 secrets/*
 /data/runtime/*
 __debug_bin*

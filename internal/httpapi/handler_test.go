@@ -765,12 +765,33 @@ func TestSettingsEndpoints(t *testing.T) {
 func TestRefreshEndpoint(t *testing.T) {
 	handler := newTestHandler(t)
 
-	// GET /refresh no auth required
+	// GET /refresh requires authentication.
 	refreshReq := httptest.NewRequest(http.MethodGet, "/refresh", nil)
 	refreshResp := httptest.NewRecorder()
 	handler.ServeHTTP(refreshResp, refreshReq)
+	if refreshResp.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated GET /refresh status = %d, want 401", refreshResp.Code)
+	}
+
+	loginReq := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(`{"loginname":"alice","password":"secret"}`))
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginResp := httptest.NewRecorder()
+	handler.ServeHTTP(loginResp, loginReq)
+	if loginResp.Code != http.StatusOK {
+		t.Fatalf("POST /login status = %d, want 200: %s", loginResp.Code, loginResp.Body.String())
+	}
+	var loginBody struct {
+		AccessToken string `json:"AccesToken"`
+	}
+	if err := json.Unmarshal(loginResp.Body.Bytes(), &loginBody); err != nil {
+		t.Fatal(err)
+	}
+	refreshReq = httptest.NewRequest(http.MethodGet, "/refresh", nil)
+	refreshReq.Header.Set("Authorization", "Bearer "+loginBody.AccessToken)
+	refreshResp = httptest.NewRecorder()
+	handler.ServeHTTP(refreshResp, refreshReq)
 	if refreshResp.Code != http.StatusOK {
-		t.Fatalf("GET /refresh status = %d, want 200: %s", refreshResp.Code, refreshResp.Body.String())
+		t.Fatalf("authenticated GET /refresh status = %d, want 200: %s", refreshResp.Code, refreshResp.Body.String())
 	}
 	var refreshBody struct {
 		Status string `json:"status"`

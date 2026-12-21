@@ -4,7 +4,8 @@ services:
     container_name: api-collection
     restart: unless-stopped
     ports:
-      - "${PORT:-8080}:8080"
+      # Keep the backend behind APISIX/TLS; do not publish plain HTTP externally.
+      - "127.0.0.1:${PORT:-8080}:8080"
     volumes:
       - /mnt/user/appdata/api-collection:/data
     environment:

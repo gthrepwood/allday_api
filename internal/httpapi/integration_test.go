@@ -82,10 +82,8 @@ func TestIntegrationWorkflow(t *testing.T) {
 	httpURL := baseURL
 	wsURL := baseURL
 	if len(httpURL) >= 7 && httpURL[:7] == "http://" {
-		httpURL = httpURL
 		wsURL = "ws://" + httpURL[7:]
 	} else if len(httpURL) >= 8 && httpURL[:8] == "https://" {
-		httpURL = httpURL
 		wsURL = "wss://" + httpURL[8:]
 	}
 

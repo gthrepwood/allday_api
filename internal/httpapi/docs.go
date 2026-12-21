@@ -874,6 +874,7 @@ const openAPISpec = `{
       "get": {
         "summary": "Refresh settings and invalidate caches",
         "tags": ["Settings"],
+        "security": [{ "BearerAuth": [] }, { "AccessTokenHeader": [] }],
         "description": "Forces an immediate re-read of settings.json from disk and invalidates both the settings cache and the datastore read cache",
         "responses": {
           "200": {

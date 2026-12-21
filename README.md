@@ -269,7 +269,7 @@ are admin/debug helpers described under [Settings API](#settings-api).
 | `POST` | `/authorize` | Bearer | Grant a user read/write to a datastore or key |
 | `DELETE` | `/authorize` | Bearer | Revoke a user's access to a datastore or key |
 | `GET` | `/getdatastorews` | Bearer | WebSocket stream of datastore change events |
-| `GET` | `/refresh` | No | Force re-read settings and invalidate caches |
+| `GET` | `/refresh` | Bearer | Force re-read settings and invalidate caches |
 | `GET` | `/settings` | Bearer | Get current settings |
 | `POST` | `/settings` | Bearer | Update settings |
 | `POST` | `/datastore/access` | Admin token (body `token`) | Update datastore read/write access lists |

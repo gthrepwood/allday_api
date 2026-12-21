@@ -14,6 +14,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -314,6 +315,9 @@ Allow: /getdefaults
 		if !requireGET(w, r) {
 			return
 		}
+		if _, ok := authenticatedUser(w, r, authenticator); !ok {
+			return
+		}
 		handleRefreshSettings(w, r, settingsFile, store)
 	})
 	mux.HandleFunc("POST /datastore/access", func(w http.ResponseWriter, r *http.Request) {
@@ -334,26 +338,31 @@ Allow: /getdefaults
 
 func withRequestLogging(next http.Handler, store Datastore) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "no-referrer")
 		if store == nil || !store.IsLogRequests() {
 			next.ServeHTTP(w, r)
 			return
 		}
-		body := ""
-		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
-			b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
-			body = string(b)
-			r.Body = io.NopCloser(bytes.NewReader(b))
-		}
-		rw := &responseLogger{ResponseWriter: w, captureBody: store.IsLogResponse() && r.URL.Path != "/getdefaults"}
+		// Never log request or response bodies. They can contain passwords, admin
+		// tokens, bearer tokens, datastore values, or Google ID tokens.
+		rw := &responseLogger{ResponseWriter: w}
 		next.ServeHTTP(rw, r)
-		resp := ""
-		if rw.captureBody {
-			resp = rw.body.String()
-		}
 		log.Printf("request: method=%s path=%s query=%s remote=%s ua=%s ct=%s clen=%d body=%s status=%d resp=%s",
-			r.Method, r.URL.Path, r.URL.RawQuery, r.RemoteAddr, r.UserAgent(),
-			r.Header.Get("Content-Type"), r.ContentLength, body, rw.status, resp)
+			r.Method, r.URL.Path, redactQuery(r.URL), r.RemoteAddr, r.UserAgent(),
+			r.Header.Get("Content-Type"), r.ContentLength, "[REDACTED]", rw.status, "[REDACTED]")
 	})
+}
+
+func redactQuery(u *url.URL) string {
+	query := u.Query()
+	for _, key := range []string{"token", "access_token", "id_token", "password", "secret", "api_key"} {
+		if query.Has(key) {
+			query.Set(key, "[REDACTED]")
+		}
+	}
+	return query.Encode()
 }
 
 type responseLogger struct {
@@ -1165,7 +1174,15 @@ func handleDeauthorize(w http.ResponseWriter, r *http.Request, authenticator Aut
 
 var wsUpgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool {
-		return true
+		origin := strings.TrimSpace(r.Header.Get("Origin"))
+		if origin == "" {
+			return true
+		}
+		parsed, err := url.Parse(origin)
+		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+			return false
+		}
+		return strings.EqualFold(parsed.Host, r.Host)
 	},
 }
 
