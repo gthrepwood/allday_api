@@ -1,5 +1,8 @@
 ---
 name: api_collection
+version: 1.0.0
+author: api_collection maintainers
+license: GPL-3.0-only
 description: How to use the api_collection Go service (auth, datastore, APISIX, HTTP API) programmatically or from any application via HTTP, including login/token handling, datastore CRUD, WebSocket, and settings.
 ---
 
@@ -13,6 +16,14 @@ This skill helps an AI agent use the `api_collection` Go service. Two modes:
    `/login` → bearer token → datastore endpoints.
 
 Base URL default: `http://localhost:8080` (or behind APISIX at `http://<host>:9080`).
+
+## When to Use
+
+Use this skill when you need to interact with the `api_collection` Go service:
+
+- Programmatically in Go — import `internal/auth`, `internal/datastore`, `internal/apisix`, `internal/httpapi` and call services directly.
+- From any language/application — call the HTTP API (`/login` → bearer token → datastore endpoints).
+- Over WebSocket — subscribe to datastore change events via `/getdatastorews`.
 
 ---
 
@@ -81,6 +92,8 @@ exist. `POST /newuser` creates accounts (201, 409 if exists, 401 bad admin token
 | `DELETE` | `/delete` | `{"datastore","key"|"id"}` → `{"deleted"}` | 200 | 400,401,403 |
 | `PATCH` | `/update` | `{"datastore","key","value"}` → `{"updated"}` | 200 | 400,401,403 |
 | `POST` | `/rename` | `{"datastore","old_key","new_key"}` → `{"updated"}` | 200 | 400,401,403,409 |
+| `POST` | `/completed` | `{"datastore","key"}` → `{"updated","status","datastore","key"}` | 200 | 400,401,500 |
+| `POST` | `/uncompleted` | `{"datastore","key"}` → `{"updated","status","datastore","key"}` | 200 | 400,401,500 |
 | `GET` | `/get` | `?datastore=&key=` → `{"values":[...]}` | 200 | 400,401 |
 | `GET` | `/getdatastore` | `?datastore=` → records+rules | 200 | 400,401 |
 | `GET` | `/keysindatastore` | `?datastore=` → unique keys | 200 | 400,401 |
@@ -101,6 +114,13 @@ exist. `POST /newuser` creates accounts (201, 409 if exists, 401 bad admin token
 
 Rules persist per datastore and apply on every `/addkey`. `/getdatastore` returns
 rules alongside records.
+
+### Completion status (`/completed`, `/uncompleted`)
+
+Each record has a `completed` boolean field (default `false`) exposed via
+`/getdatastore` and `/get`. `POST /completed` sets `completed=true` on all records
+matching a key; `POST /uncompleted` sets `completed=false`. Both return `{"updated","status","datastore","key"}`.
+Requires write access to the datastore.
 
 ### Access control
 
